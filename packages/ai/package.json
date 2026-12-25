@@ -17,6 +17,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@krikbuzz/cricket-engine": "*",
     "@krikbuzz/shared": "*",
     "groq-sdk": "^0.21.0",
     "zod": "^3.24.2"
