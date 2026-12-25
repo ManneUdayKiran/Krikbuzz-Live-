@@ -1,0 +1,36 @@
+{
+  "name": "@krikbuzz/database",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "scripts": {
+    "prisma:generate": "prisma generate --schema=./prisma/schema.prisma",
+    "prisma:validate": "prisma validate --schema=./prisma/schema.prisma",
+    "prisma:format": "prisma format --schema=./prisma/schema.prisma",
+    "prisma:seed": "tsx prisma/seed.ts",
+    "build": "prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json",
+    "typecheck": "prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@krikbuzz/cricket-engine": "*",
+    "@krikbuzz/shared": "*",
+    "@prisma/client": "^6.6.0"
+  },
+  "devDependencies": {
+    "dotenv": "^16.5.0",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3"
+  }
+}

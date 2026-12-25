@@ -1,0 +1,27 @@
+{
+  "name": "@krikbuzz/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@krikbuzz/ai": "*",
+    "@krikbuzz/database": "*",
+    "@krikbuzz/shared": "*",
+    "bullmq": "^5.49.2",
+    "dotenv": "^16.5.0",
+    "groq-sdk": "^0.21.0",
+    "ioredis": "^5.6.1",
+    "pino": "^9.6.0",
+    "web-push": "^4.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/web-push": "^3.6.4"
+  }
+}

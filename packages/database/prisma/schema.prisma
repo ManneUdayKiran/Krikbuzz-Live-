@@ -1,0 +1,644 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enumerations
+// ============================================================================
+
+enum UserRole {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+}
+
+enum MatchCycleStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+  ABANDONED
+}
+
+enum InningsStatus {
+  NOT_STARTED
+  LIVE
+  COMPLETED
+}
+
+enum OverStatus {
+  UPCOMING
+  IN_PROGRESS
+  COMPLETED
+  ABANDONED
+}
+
+enum PlayerRole {
+  BATTER
+  BOWLER
+  ALL_ROUNDER
+  WICKET_KEEPER
+}
+
+enum BattingStyle {
+  RIGHT_HAND
+  LEFT_HAND
+}
+
+enum BowlingStyle {
+  RIGHT_ARM_FAST
+  LEFT_ARM_FAST
+  RIGHT_ARM_MEDIUM
+  LEFT_ARM_MEDIUM
+  OFF_SPIN
+  LEG_SPIN
+  LEFT_ARM_ORTHODOX
+  LEFT_ARM_WRIST_SPIN
+  NONE
+}
+
+enum ExtraType {
+  NONE
+  WIDE
+  NO_BALL
+  BYE
+  LEG_BYE
+}
+
+enum WicketType {
+  BOWLED
+  CAUGHT
+  LBW
+  RUN_OUT
+  STUMPED
+  HIT_WICKET
+}
+
+enum PredictionBucket {
+  ZERO_TO_FIVE
+  SIX_TO_TEN
+  ELEVEN_PLUS
+}
+
+enum PredictionStatus {
+  SUBMITTED
+  LOCKED
+  SCORED
+  VOID
+}
+
+enum ModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum CommentaryStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FALLBACK
+  FAILED
+}
+
+enum CommentarySource {
+  AI
+  TEMPLATE
+}
+
+enum SummaryStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FALLBACK
+  FAILED
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  EXPIRED
+  SKIPPED
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PUBLISHED
+  FAILED
+}
+
+enum OutboxEventType {
+  BALL_CREATED
+  COMMENTARY_REQUESTED
+  COMMENTARY_GENERATED
+  OVER_COMPLETED
+  OVER_ABANDONED
+  PREDICTION_SCORING_REQUESTED
+  PREDICTION_VOID_REQUESTED
+  LEADERBOARD_UPDATED
+  CHAT_APPROVED
+  INNINGS_COMPLETED
+  SUMMARY_REQUESTED
+  SUMMARY_GENERATED
+  MATCH_STARTED
+  MATCH_COMPLETED
+  WICKET_NOTIFICATION_REQUESTED
+}
+
+enum MatchResultType {
+  WIN
+  TIE
+  NO_RESULT
+}
+
+// ============================================================================
+// Models
+// ============================================================================
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  name         String    @db.VarChar(80)
+  email        String    @unique @db.VarChar(254)
+  passwordHash String    @map("password_hash")
+  role         UserRole  @default(FAN)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(3)
+
+  predictions       Prediction[]
+  chatMessages      ChatMessage[]
+  pushSubscriptions PushSubscription[]
+
+  @@map("users")
+}
+
+model Team {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String   @unique @db.VarChar(80)
+  shortName      String   @unique @map("short_name") @db.VarChar(10)
+  countryCode    String   @map("country_code") @db.VarChar(4)
+  primaryColor   String   @map("primary_color") @db.VarChar(16)
+  secondaryColor String   @map("secondary_color") @db.VarChar(16)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  players            Player[]
+  matchesAsTeamA     Match[]       @relation("MatchTeamA")
+  matchesAsTeamB     Match[]       @relation("MatchTeamB")
+  tossWonCycles      MatchCycle[]  @relation("CycleTossWinner")
+  firstBattingCycles MatchCycle[]  @relation("CycleFirstBatting")
+  wonCycles          MatchCycle[]  @relation("CycleWinner")
+  matchPlayers       MatchPlayer[]
+  battingInnings     Innings[]     @relation("InningsBattingTeam")
+  bowlingInnings     Innings[]     @relation("InningsBowlingTeam")
+
+  @@map("teams")
+}
+
+model Player {
+  id                     String       @id @default(uuid()) @db.Uuid
+  teamId                 String       @map("team_id") @db.Uuid
+  name                   String       @db.VarChar(80)
+  shortName              String       @map("short_name") @db.VarChar(32)
+  role                   PlayerRole
+  battingStyle           BattingStyle @map("batting_style")
+  bowlingStyle           BowlingStyle @map("bowling_style")
+  jerseyNumber           Int?         @map("jersey_number")
+  defaultBattingPosition Int          @map("default_batting_position")
+  isActive               Boolean      @default(true) @map("is_active")
+  createdAt              DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  team                 Team          @relation(fields: [teamId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  matchPlayers         MatchPlayer[]
+  strikerInnings       Innings[]     @relation("InningsStriker")
+  nonStrikerInnings    Innings[]     @relation("InningsNonStriker")
+  bowlerInnings        Innings[]     @relation("InningsBowler")
+  bowledOvers          Over[]        @relation("OverBowler")
+  strikerBalls         Ball[]        @relation("BallStriker")
+  nonStrikerBalls      Ball[]        @relation("BallNonStriker")
+  bowlerBalls          Ball[]        @relation("BallBowler")
+  dismissedBalls       Ball[]        @relation("BallDismissedPlayer")
+  fieldedBalls         Ball[]        @relation("BallFielder")
+  strikerAfterBalls    Ball[]        @relation("BallStrikerAfter")
+  nonStrikerAfterBalls Ball[]        @relation("BallNonStrikerAfter")
+  bowlerAfterBalls     Ball[]        @relation("BallBowlerAfter")
+
+  @@unique([teamId, name])
+  @@unique([id, teamId])
+  @@index([teamId])
+  @@map("players")
+}
+
+model Match {
+  id                   String      @id @db.VarChar(64)
+  title                String      @db.VarChar(160)
+  teamAId              String      @map("team_a_id") @db.Uuid
+  teamBId              String      @map("team_b_id") @db.Uuid
+  status               MatchStatus @default(SCHEDULED)
+  format               String      @default("T20") @db.VarChar(16)
+  oversPerInnings      Int         @default(20) @map("overs_per_innings")
+  ballsPerOver         Int         @default(6) @map("balls_per_over")
+  currentSeq           BigInt      @default(0) @map("current_seq")
+  leaderboardRevision  Int         @default(0) @map("leaderboard_revision")
+  currentCycleId       String?     @unique @map("current_cycle_id") @db.Uuid
+  isDemo               Boolean     @default(false) @map("is_demo")
+  simulationEnabled    Boolean     @default(false) @map("simulation_enabled")
+  simulationIntervalMs Int         @default(2000) @map("simulation_interval_ms")
+  nextDeliveryAt       DateTime?   @map("next_delivery_at") @db.Timestamptz(3)
+  createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  teamA        Team              @relation("MatchTeamA", fields: [teamAId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  teamB        Team              @relation("MatchTeamB", fields: [teamBId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  currentCycle MatchCycle?       @relation("MatchCurrentCycle", fields: [currentCycleId, id], references: [id, matchId], onDelete: Restrict, onUpdate: Cascade)
+  cycles                 MatchCycle[]           @relation("MatchCycles")
+  balls                  Ball[]
+  chatMessages           ChatMessage[]
+  chatCounter            MatchChatCounter?
+  outboxEvents           OutboxEvent[]
+  pushSubscriptions      PushSubscription[]
+  notificationDeliveries NotificationDelivery[]
+
+  @@unique([currentCycleId, id])
+  @@index([teamAId])
+  @@index([teamBId])
+  @@map("matches")
+}
+
+model MatchCycle {
+  id                   String           @id @default(uuid()) @db.Uuid
+  matchId              String           @map("match_id") @db.VarChar(64)
+  cycleNumber          Int              @map("cycle_number")
+  status               MatchCycleStatus @default(SCHEDULED)
+  currentInningsNumber Int              @default(1) @map("current_innings_number")
+  tossWinnerTeamId     String?          @map("toss_winner_team_id") @db.Uuid
+  firstBattingTeamId   String           @map("first_batting_team_id") @db.Uuid
+  winnerTeamId         String?          @map("winner_team_id") @db.Uuid
+  resultType           MatchResultType? @map("result_type")
+  resultDescription    String?          @map("result_description") @db.VarChar(255)
+  startSeq             BigInt?          @map("start_seq")
+  endSeq               BigInt?          @map("end_seq")
+  startedAt            DateTime?        @map("started_at") @db.Timestamptz(3)
+  endedAt              DateTime?        @map("ended_at") @db.Timestamptz(3)
+  createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  match            Match         @relation("MatchCycles", fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  currentForMatch  Match?        @relation("MatchCurrentCycle")
+  tossWinnerTeam   Team?         @relation("CycleTossWinner", fields: [tossWinnerTeamId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  firstBattingTeam Team          @relation("CycleFirstBatting", fields: [firstBattingTeamId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  winnerTeam       Team?         @relation("CycleWinner", fields: [winnerTeamId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  innings          Innings[]
+  matchPlayers     MatchPlayer[]
+
+  @@unique([matchId, cycleNumber])
+  @@unique([id, matchId])
+  @@index([matchId, status])
+  @@map("match_cycles")
+}
+
+model MatchPlayer {
+  id              String   @id @default(uuid()) @db.Uuid
+  cycleId         String   @map("cycle_id") @db.Uuid
+  playerId        String   @map("player_id") @db.Uuid
+  teamId          String   @map("team_id") @db.Uuid
+  battingPosition Int      @map("batting_position")
+  isCaptain       Boolean  @default(false) @map("is_captain")
+  isWicketKeeper  Boolean  @default(false) @map("is_wicket_keeper")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  cycle  MatchCycle @relation(fields: [cycleId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  player Player     @relation(fields: [playerId, teamId], references: [id, teamId], onDelete: Restrict, onUpdate: Cascade)
+  team   Team       @relation(fields: [teamId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([cycleId, playerId])
+  @@unique([cycleId, teamId, battingPosition])
+  @@index([playerId])
+  @@index([cycleId, teamId])
+  @@map("match_players")
+}
+
+model Innings {
+  id                 String        @id @default(uuid()) @db.Uuid
+  matchId            String        @map("match_id") @db.VarChar(64)
+  cycleId            String        @map("cycle_id") @db.Uuid
+  inningsNumber      Int           @map("innings_number")
+  battingTeamId      String        @map("batting_team_id") @db.Uuid
+  bowlingTeamId      String        @map("bowling_team_id") @db.Uuid
+  status             InningsStatus @default(NOT_STARTED)
+  totalRuns          Int           @default(0) @map("total_runs")
+  wickets            Int           @default(0)
+  legalBalls         Int           @default(0) @map("legal_balls")
+  totalDeliveries    Int           @default(0) @map("total_deliveries")
+  wides              Int           @default(0)
+  noBalls            Int           @default(0) @map("no_balls")
+  byes               Int           @default(0)
+  legByes            Int           @default(0) @map("leg_byes")
+  target             Int?
+  strikerId          String?       @map("striker_id") @db.Uuid
+  nonStrikerId       String?       @map("non_striker_id") @db.Uuid
+  currentBowlerId    String?       @map("current_bowler_id") @db.Uuid
+  nextBatterPosition Int           @default(3) @map("next_batter_position")
+  freeHitPending     Boolean       @default(false) @map("free_hit_pending")
+  startedAt          DateTime?     @map("started_at") @db.Timestamptz(3)
+  completedAt        DateTime?     @map("completed_at") @db.Timestamptz(3)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  cycle         MatchCycle      @relation(fields: [cycleId, matchId], references: [id, matchId], onDelete: Restrict, onUpdate: Cascade)
+  battingTeam   Team            @relation("InningsBattingTeam", fields: [battingTeamId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  bowlingTeam   Team            @relation("InningsBowlingTeam", fields: [bowlingTeamId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  striker       Player?         @relation("InningsStriker", fields: [strikerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  nonStriker    Player?         @relation("InningsNonStriker", fields: [nonStrikerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  currentBowler Player?         @relation("InningsBowler", fields: [currentBowlerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  overs         Over[]
+  balls         Ball[]
+  summary       InningsSummary?
+
+  @@unique([cycleId, inningsNumber])
+  @@unique([id, matchId])
+  @@index([cycleId, status])
+  @@index([matchId, cycleId])
+  @@map("innings")
+}
+
+model Over {
+  id                  String            @id @default(uuid()) @db.Uuid
+  matchId             String            @map("match_id") @db.VarChar(64)
+  inningsId           String            @map("innings_id") @db.Uuid
+  overNumber          Int               @map("over_number")
+  status              OverStatus        @default(UPCOMING)
+  bowlerId            String?           @map("bowler_id") @db.Uuid
+  totalRuns           Int               @default(0) @map("total_runs")
+  wickets             Int               @default(0)
+  legalBalls          Int               @default(0) @map("legal_balls")
+  totalDeliveries     Int               @default(0) @map("total_deliveries")
+  startedAt           DateTime?         @map("started_at") @db.Timestamptz(3)
+  completedAt         DateTime?         @map("completed_at") @db.Timestamptz(3)
+  predictionsScoredAt DateTime?         @map("predictions_scored_at") @db.Timestamptz(3)
+  actualBucket        PredictionBucket? @map("actual_bucket")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  innings     Innings      @relation(fields: [inningsId, matchId], references: [id, matchId], onDelete: Restrict, onUpdate: Cascade)
+  bowler      Player?      @relation("OverBowler", fields: [bowlerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  balls       Ball[]
+  predictions Prediction[]
+
+  @@unique([inningsId, overNumber])
+  @@unique([id, inningsId, matchId])
+  @@index([inningsId, status, overNumber])
+  @@map("overs")
+}
+
+model Ball {
+  id                     String           @id @default(uuid()) @db.Uuid
+  matchId                String           @map("match_id") @db.VarChar(64)
+  inningsId              String           @map("innings_id") @db.Uuid
+  overId                 String           @map("over_id") @db.Uuid
+  seq                    BigInt
+  deliveryNumber         Int              @map("delivery_number")
+  legalBallNumber        Int?             @map("legal_ball_number")
+  strikerId              String           @map("striker_id") @db.Uuid
+  nonStrikerId           String           @map("non_striker_id") @db.Uuid
+  bowlerId               String           @map("bowler_id") @db.Uuid
+  dismissedPlayerId      String?          @map("dismissed_player_id") @db.Uuid
+  fielderId              String?          @map("fielder_id") @db.Uuid
+  extraType              ExtraType        @default(NONE) @map("extra_type")
+  runsOffBat             Int              @default(0) @map("runs_off_bat")
+  wideRuns               Int              @default(0) @map("wide_runs")
+  noBallRuns             Int              @default(0) @map("no_ball_runs")
+  byeRuns                Int              @default(0) @map("bye_runs")
+  legByeRuns             Int              @default(0) @map("leg_bye_runs")
+  totalRuns              Int              @map("total_runs")
+  isLegal                Boolean          @map("is_legal")
+  isFreeHit              Boolean          @default(false) @map("is_free_hit")
+  completedRunningRuns   Int              @default(0) @map("completed_running_runs")
+  boundaryType           String?          @map("boundary_type") @db.VarChar(16)
+  matchPhase             String?          @map("match_phase") @db.VarChar(16)
+  isWicket               Boolean          @default(false) @map("is_wicket")
+  wicketType             WicketType?      @map("wicket_type")
+  creditedToBowler       Boolean          @default(false) @map("credited_to_bowler")
+  inningsRunsAfter       Int              @map("innings_runs_after")
+  inningsWicketsAfter    Int              @map("innings_wickets_after")
+  inningsLegalBallsAfter Int              @map("innings_legal_balls_after")
+  strikerAfterId         String?          @map("striker_after_id") @db.Uuid
+  nonStrikerAfterId      String?          @map("non_striker_after_id") @db.Uuid
+  bowlerAfterId          String?          @map("bowler_after_id") @db.Uuid
+  shotType               String?          @map("shot_type") @db.VarChar(64)
+  shotDirection          String?          @map("shot_direction") @db.VarChar(64)
+  commentary                String?
+  commentaryStatus          CommentaryStatus  @default(PENDING) @map("commentary_status")
+  commentarySource          CommentarySource? @map("commentary_source")
+  commentaryVersion         Int               @default(0) @map("commentary_version")
+  commentaryAttempts        Int               @default(0) @map("commentary_attempts")
+  commentaryGeneratedAt     DateTime?         @map("commentary_generated_at") @db.Timestamptz(3)
+  commentaryLastAttemptAt   DateTime?         @map("commentary_last_attempt_at") @db.Timestamptz(3)
+  commentaryNextRetryAt     DateTime?         @map("commentary_next_retry_at") @db.Timestamptz(3)
+  commentaryProcessingUntil DateTime?         @map("commentary_processing_until") @db.Timestamptz(3)
+  commentaryProcessingToken String?           @map("commentary_processing_token") @db.VarChar(128)
+  commentaryModel           String?           @map("commentary_model") @db.VarChar(120)
+  commentaryErrorCode       String?           @map("commentary_error_code") @db.VarChar(64)
+  commentaryInputTokens     Int?              @map("commentary_input_tokens")
+  commentaryOutputTokens    Int?              @map("commentary_output_tokens")
+  commentaryLatencyMs       Int?              @map("commentary_latency_ms")
+  occurredAt             DateTime         @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  match           Match   @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  innings         Innings @relation(fields: [inningsId, matchId], references: [id, matchId], onDelete: Restrict, onUpdate: Cascade)
+  over            Over    @relation(fields: [overId, inningsId, matchId], references: [id, inningsId, matchId], onDelete: Restrict, onUpdate: Cascade)
+  striker         Player  @relation("BallStriker", fields: [strikerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  nonStriker      Player  @relation("BallNonStriker", fields: [nonStrikerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  bowler          Player  @relation("BallBowler", fields: [bowlerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  dismissedPlayer Player? @relation("BallDismissedPlayer", fields: [dismissedPlayerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  fielder         Player? @relation("BallFielder", fields: [fielderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  strikerAfter           Player?                @relation("BallStrikerAfter", fields: [strikerAfterId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  nonStrikerAfter        Player?                @relation("BallNonStrikerAfter", fields: [nonStrikerAfterId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  bowlerAfter            Player?                @relation("BallBowlerAfter", fields: [bowlerAfterId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  notificationDeliveries NotificationDelivery[]
+
+  @@unique([matchId, seq])
+  @@unique([overId, deliveryNumber])
+  @@index([inningsId, seq(sort: Desc)])
+  @@index([inningsId, strikerId])
+  @@index([inningsId, bowlerId])
+  @@map("balls")
+}
+
+model Prediction {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  overId    String           @map("over_id") @db.Uuid
+  bucket     PredictionBucket
+  status     PredictionStatus @default(SUBMITTED)
+  points     Int?
+  voidReason String?          @map("void_reason") @db.VarChar(128)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  lockedAt  DateTime?        @map("locked_at") @db.Timestamptz(3)
+  scoredAt  DateTime?        @map("scored_at") @db.Timestamptz(3)
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  over Over @relation(fields: [overId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([userId, overId])
+  @@index([overId, status])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("predictions")
+}
+
+model MatchChatCounter {
+  matchId     String   @id @map("match_id") @db.VarChar(64)
+  lastChatSeq BigInt   @default(0) @map("last_chat_seq")
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@map("match_chat_counters")
+}
+
+model ChatMessage {
+  id                 String           @id @default(uuid()) @db.Uuid
+  matchId            String           @map("match_id") @db.VarChar(64)
+  userId             String           @map("user_id") @db.Uuid
+  chatSeq            BigInt           @default(autoincrement()) @map("chat_seq")
+  text               String           @db.VarChar(500)
+  moderationStatus   ModerationStatus @default(PENDING) @map("moderation_status")
+  moderationCategory String?          @map("moderation_category") @db.VarChar(64)
+  replyToId          String?          @map("reply_to_id") @db.Uuid
+  clientMessageId    String?          @map("client_message_id") @db.VarChar(64)
+  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  approvedAt         DateTime?        @map("approved_at") @db.Timestamptz(3)
+  deletedAt          DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  match   Match         @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  replyTo ChatMessage?  @relation("ChatReply", fields: [replyToId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  replies ChatMessage[] @relation("ChatReply")
+
+  @@unique([matchId, chatSeq])
+  @@unique([userId, matchId, clientMessageId])
+  @@index([matchId, moderationStatus, deletedAt, chatSeq(sort: Desc)])
+  @@index([replyToId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("chat_messages")
+}
+
+model InningsSummary {
+  id              String            @id @default(uuid()) @db.Uuid
+  inningsId       String            @unique @map("innings_id") @db.Uuid
+  status          SummaryStatus     @default(PENDING)
+  source          CommentarySource?
+  version         Int               @default(0)
+  attempts        Int               @default(0)
+  summary         String?
+  highlights      Json              @default("[]") @db.JsonB
+  sourceSeq       BigInt?           @map("source_seq")
+  sourceFacts     Json?             @map("source_facts") @db.JsonB
+  modelName       String?           @map("model_name") @db.VarChar(120)
+  lastErrorCode   String?           @map("last_error_code") @db.VarChar(64)
+  nextRetryAt     DateTime?         @map("next_retry_at") @db.Timestamptz(3)
+  processingUntil DateTime?         @map("processing_until") @db.Timestamptz(3)
+  processingToken String?           @map("processing_token") @db.VarChar(128)
+  inputTokens     Int?              @map("input_tokens")
+  outputTokens    Int?              @map("output_tokens")
+  latencyMs       Int?              @map("latency_ms")
+  generatedAt     DateTime?         @map("generated_at") @db.Timestamptz(3)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  innings Innings @relation(fields: [inningsId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@map("innings_summaries")
+}
+
+model PushSubscription {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  endpoint         String    @unique
+  p256dh           String
+  auth             String
+  enabled          Boolean   @default(true)
+  matchId          String?   @map("match_id") @db.VarChar(64)
+  currentMatchOnly Boolean   @default(true) @map("current_match_only")
+  selectedTeamId   String?   @map("selected_team_id") @db.Uuid
+  deviceLabel      String?   @map("device_label") @db.VarChar(80)
+  expirationTime   BigInt?   @map("expiration_time")
+  lastSuccessAt    DateTime? @map("last_success_at") @db.Timestamptz(3)
+  lastFailureAt    DateTime? @map("last_failure_at") @db.Timestamptz(3)
+  lastErrorCode    String?   @map("last_error_code") @db.VarChar(64)
+  failureCount     Int       @default(0) @map("failure_count")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  lastUsedAt       DateTime? @map("last_used_at") @db.Timestamptz(3)
+
+  user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  match      Match?                 @relation(fields: [matchId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  deliveries NotificationDelivery[]
+
+  @@index([enabled, matchId])
+  @@index([userId, enabled])
+  @@map("push_subscriptions")
+}
+
+model NotificationDelivery {
+  id                 String                     @id @default(uuid()) @db.Uuid
+  subscriptionId     String                     @map("subscription_id") @db.Uuid
+  matchId            String                     @map("match_id") @db.VarChar(64)
+  ballId             String                     @map("ball_id") @db.Uuid
+  eventType          String                     @map("event_type") @db.VarChar(64)
+  status             NotificationDeliveryStatus @default(PENDING)
+  attempts           Int                        @default(0)
+  providerStatusCode Int?                       @map("provider_status_code")
+  lastErrorCode      String?                    @map("last_error_code") @db.VarChar(64)
+  sentAt             DateTime?                  @map("sent_at") @db.Timestamptz(3)
+  createdAt          DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  subscription PushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  match        Match            @relation(fields: [matchId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  ball         Ball             @relation(fields: [ballId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([subscriptionId, ballId, eventType])
+  @@index([ballId, status])
+  @@map("notification_deliveries")
+}
+
+model OutboxEvent {
+  id             String          @id @default(uuid()) @db.Uuid
+  matchId        String          @map("match_id") @db.VarChar(64)
+  eventType      OutboxEventType @map("event_type")
+  aggregateId    String          @map("aggregate_id") @db.VarChar(128)
+  idempotencyKey String          @unique @map("idempotency_key") @db.VarChar(255)
+  seq            BigInt?
+  payload        Json            @db.JsonB
+  status         OutboxStatus    @default(PENDING)
+  attempts       Int             @default(0)
+  availableAt    DateTime        @default(now()) @map("available_at") @db.Timestamptz(3)
+  lockedAt       DateTime?       @map("locked_at") @db.Timestamptz(3)
+  lockedBy       String?         @map("locked_by") @db.VarChar(128)
+  publishedAt    DateTime?       @map("published_at") @db.Timestamptz(3)
+  lastError      String?         @map("last_error")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([matchId, seq])
+  @@map("outbox_events")
+}

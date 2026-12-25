@@ -1,0 +1,179 @@
+name: krikbuzz-scaled
+
+services:
+  postgres:
+    image: postgres:16.8-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-krikbuzz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_password}
+      POSTGRES_DB: ${POSTGRES_DB:-krikbuzz}
+    volumes:
+      - krikbuzz_scaled_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-krikbuzz} -d ${POSTGRES_DB:-krikbuzz}']
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - krikbuzz_scaled_redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 5s
+
+  migrate:
+    build:
+      context: .
+      dockerfile: infra/docker/migrate.Dockerfile
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:-local_password}@postgres:5432/${POSTGRES_DB:-krikbuzz}
+      DATABASE_POOL_LIMIT: 2
+
+  backend-a:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:5000:5000'
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      INSTANCE_ID: backend-a
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${SCALED_HTTP_PORT:-8080}}
+      TRUST_PROXY: 1
+      DATABASE_URL: postgresql://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:-local_password}@postgres:5432/${POSTGRES_DB:-krikbuzz}
+      DATABASE_POOL_LIMIT: 5
+      REDIS_URL: redis://redis:6379
+      REDIS_CHANNEL_PREFIX: ${REDIS_CHANNEL_PREFIX:-krikbuzz}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (>=32 bytes) in root .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1h}
+      JWT_ISSUER: ${JWT_ISSUER:-krikbuzz-live}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-krikbuzz-web}
+      AUTH_PASSWORD_MIN_LENGTH: ${AUTH_PASSWORD_MIN_LENGTH:-15}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODERATION_MODEL: ${GROQ_MODERATION_MODEL:-llama-3.1-8b-instant}
+      GROQ_QA_MODEL: ${GROQ_QA_MODEL:-llama-3.3-70b-versatile}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      PUSH_NOTIFICATIONS_ENABLED: ${PUSH_NOTIFICATIONS_ENABLED:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+  backend-b:
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:5001:5000'
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      INSTANCE_ID: backend-b
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:${SCALED_HTTP_PORT:-8080}}
+      TRUST_PROXY: 1
+      DATABASE_URL: postgresql://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:-local_password}@postgres:5432/${POSTGRES_DB:-krikbuzz}
+      DATABASE_POOL_LIMIT: 5
+      REDIS_URL: redis://redis:6379
+      REDIS_CHANNEL_PREFIX: ${REDIS_CHANNEL_PREFIX:-krikbuzz}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (>=32 bytes) in root .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1h}
+      JWT_ISSUER: ${JWT_ISSUER:-krikbuzz-live}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-krikbuzz-web}
+      AUTH_PASSWORD_MIN_LENGTH: ${AUTH_PASSWORD_MIN_LENGTH:-15}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODERATION_MODEL: ${GROQ_MODERATION_MODEL:-llama-3.1-8b-instant}
+      GROQ_QA_MODEL: ${GROQ_QA_MODEL:-llama-3.3-70b-versatile}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      PUSH_NOTIFICATIONS_ENABLED: ${PUSH_NOTIFICATIONS_ENABLED:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+  simulator:
+    build:
+      context: .
+      dockerfile: infra/docker/simulator.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:-local_password}@postgres:5432/${POSTGRES_DB:-krikbuzz}
+      DATABASE_POOL_LIMIT: 2
+      DEMO_MATCH_ID: ${DEMO_MATCH_ID:-demo}
+      SIMULATION_ENABLED: ${SIMULATION_ENABLED:-true}
+      SIMULATION_INTERVAL_MS: ${SIMULATION_INTERVAL_MS:-2000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-krikbuzz}:${POSTGRES_PASSWORD:-local_password}@postgres:5432/${POSTGRES_DB:-krikbuzz}
+      DATABASE_POOL_LIMIT: 6
+      REDIS_URL: redis://redis:6379
+      REDIS_CHANNEL_PREFIX: ${REDIS_CHANNEL_PREFIX:-krikbuzz}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_COMMENTARY_MODEL: ${GROQ_COMMENTARY_MODEL:-llama-3.1-8b-instant}
+      GROQ_SUMMARY_MODEL: ${GROQ_SUMMARY_MODEL:-llama-3.1-8b-instant}
+      COMMENTARY_ENABLED: ${COMMENTARY_ENABLED:-true}
+      SUMMARY_ENABLED: ${SUMMARY_ENABLED:-true}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      PUSH_NOTIFICATIONS_ENABLED: ${PUSH_NOTIFICATIONS_ENABLED:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+  nginx:
+    build:
+      context: .
+      dockerfile: infra/docker/frontend.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend-a:
+        condition: service_healthy
+      backend-b:
+        condition: service_healthy
+    ports:
+      - '${SCALED_HTTP_PORT:-8080}:80'
+
+volumes:
+  krikbuzz_scaled_postgres_data:
+  krikbuzz_scaled_redis_data:
