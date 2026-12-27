@@ -8,6 +8,7 @@ import {
   Divider,
   IconButton,
   Link,
+  Skeleton,
   Stack,
   Toolbar,
   Tooltip,
@@ -225,7 +226,9 @@ export function AppHeader() {
               </IconButton>
             </Tooltip>
 
-            {isAuthenticated ? (
+            {status === 'initializing' ? (
+              <Skeleton variant="rounded" width={92} height={34} />
+            ) : isAuthenticated ? (
               <UserMenu />
             ) : (
               <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexShrink: 0 }}>

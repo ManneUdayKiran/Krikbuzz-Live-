@@ -28,6 +28,8 @@ export interface AuthRateLimitOptions {
   loginWindowSeconds?: number;
   signupLimit?: number;
   signupWindowSeconds?: number;
+  refreshLimit?: number;
+  refreshWindowSeconds?: number;
 }
 
 function hashAccountIdentifier(normalizedEmail: string): string {
@@ -172,7 +174,39 @@ export function createAuthRateLimiters(options: AuthRateLimitOptions = {}) {
     }
   };
 
-  return { loginRateLimit, signupRateLimit };
+  const refreshRateLimit = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
+    try {
+      const env = getEnv();
+      const limit = options.refreshLimit ?? env.AUTH_REFRESH_RATE_LIMIT;
+      const windowSeconds = options.refreshWindowSeconds ?? env.AUTH_REFRESH_WINDOW_SECONDS;
+      const redis = await getConnectedRedis(redisProvider);
+      const clientIp = req.ip || 'unknown';
+
+      const ipCheck = await consumeRateLimit(
+        redis,
+        `${keyPrefix}auth:rl:refresh:ip:${clientIp}`,
+        limit,
+        windowSeconds,
+      );
+
+      if (!ipCheck.allowed) {
+        logger.warn({ requestId: req.requestId, scope: 'refresh_ip' }, 'Rate limit exceeded');
+        res.setHeader('Retry-After', String(ipCheck.retryAfterSeconds));
+        next(new AppError(429, 'RATE_LIMIT_EXCEEDED', 'Too many refresh attempts. Please wait.'));
+        return;
+      }
+
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  return { loginRateLimit, signupRateLimit, refreshRateLimit };
 }
 
-export const { loginRateLimit, signupRateLimit } = createAuthRateLimiters();
+export const { loginRateLimit, signupRateLimit, refreshRateLimit } = createAuthRateLimiters();

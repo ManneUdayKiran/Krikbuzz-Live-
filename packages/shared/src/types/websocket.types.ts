@@ -160,10 +160,19 @@ export interface PresenceEvent {
   timestamp: string;
 }
 
+export interface ChatHiddenEvent {
+  type: 'chat_hidden';
+  matchId: string;
+  messageId: string;
+  hiddenAt: string;
+  timestamp: string;
+}
+
 export type RealtimeMatchEvent =
   | BallEvent
   | CommentaryEvent
   | ChatEvent
+  | ChatHiddenEvent
   | LeaderboardEvent
   | PredictionResultEvent
   | InningsEndEvent

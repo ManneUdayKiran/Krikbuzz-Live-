@@ -177,10 +177,19 @@ export const presenceEventSchema = z.object({
   timestamp: z.string().min(1),
 });
 
+export const chatHiddenEventSchema = z.object({
+  type: z.literal('chat_hidden'),
+  matchId: z.string().min(1),
+  messageId: z.string().uuid(),
+  hiddenAt: z.string().min(1),
+  timestamp: z.string().min(1),
+});
+
 export const realtimeMatchEventSchema = z.discriminatedUnion('type', [
   ballEventSchema,
   commentaryEventSchema,
   chatEventSchema,
+  chatHiddenEventSchema,
   leaderboardEventSchema,
   predictionResultEventSchema,
   inningsEndEventSchema,

@@ -1,85 +1,60 @@
-import { Router, type Request, type Response } from 'express';
-import { getEnv } from '../../config/env.js';
-import { authenticate } from '../../middleware/authenticate.js';
-import { authorize } from '../../middleware/authorize.js';
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { authenticate as defaultAuthenticate } from '../../middleware/authenticate.js';
+import { authorize as defaultAuthorize } from '../../middleware/authorize.js';
 import {
   webSocketMetrics as defaultWebSocketMetrics,
   type WebSocketMetricsCollector,
 } from '../../websocket/websocket-metrics.js';
-import { chatService } from '../chat/chat.service.js';
-import { askMetrics } from '../ask/ask.metrics.js';
-import { commentaryService } from '../commentary/commentary.service.js';
-import { notificationsService } from '../notifications/notifications.service.js';
-import { summaryService } from '../summary/summary.service.js';
+import { AdminController } from './admin.controller.js';
+import { adminService as defaultAdminService, type AdminService } from './admin.service.js';
+
+type AsyncMiddleware = (req: Request, res: Response, next: NextFunction) => void | Promise<void>;
+
+export interface AdminRouterDeps {
+  metrics?: WebSocketMetricsCollector;
+  service?: AdminService;
+  authenticateMiddleware?: AsyncMiddleware;
+  authorizeAdminMiddleware?: AsyncMiddleware;
+}
 
 export function createAdminRealtimeRouter(
-  metrics: WebSocketMetricsCollector = defaultWebSocketMetrics,
+  metricsOrDeps: WebSocketMetricsCollector | AdminRouterDeps = defaultWebSocketMetrics,
 ): Router {
+  const deps: AdminRouterDeps =
+    'getSnapshot' in metricsOrDeps ? { metrics: metricsOrDeps } : metricsOrDeps;
+
+  const wsMetrics = deps.metrics ?? defaultWebSocketMetrics;
+  const service = deps.service ?? defaultAdminService;
+  const authMiddleware = deps.authenticateMiddleware ?? defaultAuthenticate;
+  const adminMiddleware = deps.authorizeAdminMiddleware ?? defaultAuthorize('admin');
+  const controller = new AdminController(wsMetrics, service);
+
   const router = Router();
+  router.use(authMiddleware, adminMiddleware);
 
-  router.get(
-    '/realtime/metrics',
-    authenticate,
-    authorize('admin'),
-    (_req: Request, res: Response) => {
-      res.status(200).json({
-        instanceId: getEnv().INSTANCE_ID,
-        ...metrics.getSnapshot(),
-        moderation: chatService.getModerationMetrics(),
-      });
-    },
-  );
+  router.get('/overview', controller.getOverview);
+  router.get('/matches', controller.getMatches);
 
-  router.get(
-    '/ai/commentary/metrics',
-    authenticate,
-    authorize('admin'),
-    async (_req: Request, res: Response, next) => {
-      try {
-        const snapshot = await commentaryService.getAdminMetrics();
-        res.status(200).json(snapshot);
-      } catch (err) {
-        next(err);
-      }
-    },
-  );
+  router.get('/users', controller.getUsers);
+  router.get('/users/:id', controller.getUserDetail);
+  router.patch('/users/:id/status', controller.updateUserStatus);
 
-  router.get(
-    '/ai/ask/metrics',
-    authenticate,
-    authorize('admin'),
-    (_req: Request, res: Response) => {
-      res.status(200).json(askMetrics.getSnapshot());
-    },
-  );
+  router.get('/chat/messages', controller.getChatMessages);
+  router.get('/chat/moderation', controller.getChatModeration);
+  router.patch('/chat/messages/:id/hide', controller.hideChatMessage);
 
-  router.get(
-    '/ai/summary/metrics',
-    authenticate,
-    authorize('admin'),
-    async (_req: Request, res: Response, next) => {
-      try {
-        const snapshot = await summaryService.getAdminMetrics();
-        res.status(200).json(snapshot);
-      } catch (err) {
-        next(err);
-      }
-    },
-  );
+  router.get('/predictions/overview', controller.getPredictionsOverview);
+  router.get('/predictions', controller.getPredictionsList);
+  router.get('/predictions/overs', controller.getOversList);
 
-  router.get(
-    '/push/metrics',
-    authenticate,
-    authorize('admin'),
-    async (_req: Request, res: Response, next) => {
-      try {
-        const snapshot = await notificationsService.getAdminMetrics();
-        res.status(200).json(snapshot);
-      } catch (err) {
-        next(err);
-      }
-    },
-  );
+  router.get('/realtime/metrics', controller.getRealtimeMetrics);
+
+  router.get('/ai/commentary/metrics', controller.getCommentaryMetrics);
+  router.get('/ai/ask/metrics', controller.getAskMetrics);
+  router.get('/ai/summary/metrics', controller.getSummaryMetrics);
+  router.get('/push/metrics', controller.getPushMetrics);
+
+  router.get('/audit-logs', controller.getAuditLogs);
 
   return router;
 }

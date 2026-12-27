@@ -15,6 +15,7 @@ import {
   type ChatSlidingWindowRateLimiter,
 } from '../../middleware/chat-rate-limit.js';
 import { AppError } from '../../utils/AppError.js';
+import { logChatModerationAsync } from '../../utils/admin-telemetry.js';
 import { ModerationBlockedError, ModerationService } from '../moderation/moderation.service.js';
 
 export interface ChatStoreAdapter {
@@ -130,6 +131,11 @@ export class ChatService {
       const rateResult = await this.rateLimiter.consumeAttempt(cmd.userId);
       if (!rateResult.allowed) {
         this.moderation.recordRateLimited();
+        logChatModerationAsync({
+          matchId: cmd.matchId,
+          status: 'RATE_LIMITED',
+          source: 'SYSTEM',
+        });
         const env = getEnv();
         throw new ChatRateLimitError(
           rateResult.retryAfterSeconds,
@@ -139,14 +145,44 @@ export class ChatService {
       }
 
       // Step 4: Moderate outside any DB transaction so LLM latency never holds locks.
-      const modDecision = await this.moderation.moderateMessage(cmd.text, {
-        requestId: cmd.requestId,
-        matchId: cmd.matchId,
-      });
+      const modStartedAt = Date.now();
+      let modDecision;
+      try {
+        modDecision = await this.moderation.moderateMessage(cmd.text, {
+          requestId: cmd.requestId,
+          matchId: cmd.matchId,
+        });
+      } catch (modErr) {
+        if (modErr instanceof AppError && modErr.statusCode >= 500) {
+          logChatModerationAsync({
+            matchId: cmd.matchId,
+            status: 'PROVIDER_FAILED',
+            source: 'GROQ',
+            latencyMs: Date.now() - modStartedAt,
+          });
+        }
+        throw modErr;
+      }
 
+      const modLatencyMs = Date.now() - modStartedAt;
       if (!modDecision.allowed) {
+        logChatModerationAsync({
+          matchId: cmd.matchId,
+          status: 'BLOCKED',
+          source: modDecision.source === 'local' ? 'LOCAL' : 'GROQ',
+          category: modDecision.category,
+          latencyMs: modLatencyMs,
+        });
         throw new ModerationBlockedError(modDecision.category);
       }
+
+      logChatModerationAsync({
+        matchId: cmd.matchId,
+        status: 'APPROVED',
+        source: 'GROQ',
+        category: modDecision.category,
+        latencyMs: modLatencyMs,
+      });
 
       // Step 5: Persist approved message + independent chatSeq + CHAT_APPROVED outbox atomically.
       const persistStart = Date.now();

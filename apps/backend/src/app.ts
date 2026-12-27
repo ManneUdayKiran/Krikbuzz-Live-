@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { getEnv } from './config/env.js';
+import { buildTrustedOrigins } from './middleware/auth-csrf.js';
 import { errorHandlerMiddleware } from './middleware/errorHandler.js';
 import { notFoundMiddleware } from './middleware/notFound.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
@@ -40,8 +41,16 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.FRONTEND_URL,
+      origin: (origin, callback) => {
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+        const allowedOrigins = buildTrustedOrigins(env);
+        callback(null, allowedOrigins.has(origin));
+      },
       credentials: true,
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Request-Id'],
     }),
   );
   app.use(express.json({ limit: '1mb' }));

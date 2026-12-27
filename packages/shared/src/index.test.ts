@@ -39,6 +39,7 @@ describe('@krikbuzz/shared constants and schemas', () => {
       'ball',
       'commentary',
       'chat',
+      'chat_hidden',
       'leaderboard',
       'prediction_result',
       'innings_end',

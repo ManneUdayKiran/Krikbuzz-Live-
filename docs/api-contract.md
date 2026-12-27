@@ -313,7 +313,28 @@ This document defines the external evaluation contract for **Krikbuzz Live** and
 ### `GET /api/admin/push/metrics`
 
 - **Auth:** `Authorization: Bearer <admin-token>` (`role === "admin"`)
-- **Response (`200 OK`):** `{ "totalSubscriptions", "activeSubscriptions", "expiredSubscriptions", "sentDeliveries", "failedDeliveries" }`
+- **Response (`200 OK`):** `{ "totalSubscriptions", "activeSubscriptions", "expiredSubscriptions", "sentDeliveries", "failedDeliveries", "configured", "enabled" }`
+
+---
+
+## Administrator Dashboard Endpoints (Module 13)
+
+All endpoints below require `Authorization: Bearer <admin-token>` where the database user is active (`isActive === true`) and holds `ADMIN` role (`401` on missing/revoked/disabled token; `403` for non-admin roles):
+
+- `GET /api/admin/overview?range=1h|24h|7d` — Platform KPIs, 6-service health checks, live match snapshot, Recharts time-series analytics, recent activity
+- `GET /api/admin/matches` — All match summaries + continuous simulator lag/health
+- `POST /api/matches/:id/simulate` — Audited manual delivery simulation (`MANUAL_SIMULATE`)
+- `GET /api/admin/users?search=&role=all|fan|admin&status=all|active|suspended&sortBy=&sortDir=&page=&limit=` — Paginated user accounts + participation counts
+- `GET /api/admin/users/:id` — User details, prediction accuracy, recent chats & audit trail
+- `PATCH /api/admin/users/:id/status` — Transactional user suspension/reactivation (`{ "isActive": boolean, "reason"?: string }`, requires reason when suspending, blocks self-suspension & other-admin suspension)
+- `GET /api/admin/chat/messages?matchId=&visibility=all|visible|hidden&search=&userId=&page=&limit=` — Moderated & soft-hidden chat stream
+- `GET /api/admin/chat/moderation` — Cross-instance moderation KPIs & category breakdown
+- `PATCH /api/admin/chat/messages/:id/hide` — Transactional soft-hide (`{ "reason": string }`) emitting `CHAT_MESSAGE_HIDDEN` outbox (`chat_hidden` WS event) + audit entry
+- `GET /api/admin/predictions/overview?matchId=demo&cycle=` — Cycle prediction KPIs, `0-5`/`6-10`/`11+` distribution, top leaderboard
+- `GET /api/admin/predictions?matchId=demo&cycle=&innings=&over=&status=&bucket=&search=&page=&limit=` — Filterable prediction settlement audit feed
+- `GET /api/admin/predictions/overs?matchId=demo&cycle=` — Over lifecycle breakdown
+- `GET /api/admin/realtime/metrics` — Multi-instance Redis-aggregated WebSocket metrics (`backend-a`, `backend-b`, `single-instance-fallback`)
+- `GET /api/admin/audit-logs?action=&adminId=&targetType=&dateFrom=&dateTo=&page=&limit=` — Paginated read-only `AdminAuditLog` entries
 
 ---
 

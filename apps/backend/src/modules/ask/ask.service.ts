@@ -14,6 +14,7 @@ import type { AskClarificationOption, AskStructuredIntent } from '@krikbuzz/shar
 import { getEnv } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { AppError } from '../../utils/AppError.js';
+import { logAskQueryAsync } from '../../utils/admin-telemetry.js';
 import { AskDisabledError } from './ask.errors.js';
 import { askMetrics, type AskMetricsCollector } from './ask.metrics.js';
 import type { AskContextData, AskExecutionResult, VerifiedFactPayload } from './ask.types.js';
@@ -205,10 +206,18 @@ export class AskMatchService {
     if (classification.structuredIntent.intent === 'UNSUPPORTED') {
       const refusalCat = classifyRefusalCategory(normalized.lowerText);
       const refusalAnswer = buildRefusalAnswer(refusalCat);
+      const unsupportedLatency = Date.now() - startedAt;
       this.metrics.recordOutcome({
         kind: 'unsupported',
         verified: true,
-        latencyMs: Date.now() - startedAt,
+        latencyMs: unsupportedLatency,
+      });
+      logAskQueryAsync({
+        matchId: params.matchId,
+        intent: 'UNSUPPORTED',
+        status: 'UNSUPPORTED',
+        source: classification.source === 'groq' ? 'GROQ' : 'FALLBACK',
+        latencyMs: unsupportedLatency,
       });
 
       if (!params.includeEvidence) {
@@ -461,6 +470,19 @@ export class AskMatchService {
             ? 'clarification'
             : 'supported',
       verified: guardrail.valid && verifiedFact.status === 'SUCCESS',
+      latencyMs,
+    });
+    logAskQueryAsync({
+      matchId: params.matchId,
+      intent: verifiedFact.intent,
+      status: !guardrail.valid
+        ? 'GUARDRAIL_FAILED'
+        : verifiedFact.status === 'UNSUPPORTED'
+          ? 'UNSUPPORTED'
+          : verifiedFact.status === 'AMBIGUOUS'
+            ? 'CLARIFICATION'
+            : 'ANSWERED',
+      source: classification.source === 'groq' ? 'GROQ' : 'FALLBACK',
       latencyMs,
     });
 

@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Avatar,
   Box,
@@ -10,7 +10,7 @@ import {
   MenuItem,
   Typography,
 } from '@mui/material';
-import { ChevronDown, LogOut, Shield, User } from 'lucide-react';
+import { ChevronDown, LogOut, Radio, Shield, User } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 
 function getInitials(name: string): string {
@@ -26,6 +26,7 @@ function getInitials(name: string): string {
 
 export function UserMenu() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, logout, isLoading } = useAuth();
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
 
@@ -137,12 +138,20 @@ export function UserMenu() {
           </ListItemIcon>
           Account
         </MenuItem>
-        {user.role === 'admin' && (
+        {user.role === 'admin' && !location.pathname.startsWith('/admin') && (
           <MenuItem onClick={() => handleNavigate('/admin')}>
             <ListItemIcon>
               <Shield size={16} />
             </ListItemIcon>
-            Admin controls
+            Admin Dashboard
+          </MenuItem>
+        )}
+        {user.role === 'admin' && location.pathname.startsWith('/admin') && (
+          <MenuItem onClick={() => handleNavigate('/')}>
+            <ListItemIcon>
+              <Radio size={16} />
+            </ListItemIcon>
+            Fan Match Centre
           </MenuItem>
         )}
         <MenuItem onClick={() => void handleLogout()}>

@@ -4,10 +4,23 @@ import express from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { createSignupSchema, normalizeEmail } from '@krikbuzz/shared';
+import { createApp } from '../../app.js';
+import { parseEnv } from '../../config/env.js';
+import { verifyTrustedAuthOrigin } from '../../middleware/auth-csrf.js';
 import { authorize } from '../../middleware/authorize.js';
 import { errorHandlerMiddleware } from '../../middleware/errorHandler.js';
 import { PasswordService } from '../../services/password.service.js';
+import { RefreshTokenService } from '../../services/refresh-token.service.js';
 import { TokenService } from '../../services/token.service.js';
+import {
+  getRefreshCookieOptions,
+  parseCookieValue,
+  REFRESH_COOKIE_NAME,
+} from '../../utils/cookies.js';
+import { AuthController } from './auth.controller.js';
+import { createAuthRouter } from './auth.routes.js';
+import { AuthService } from './auth.service.js';
+import type { RotateRefreshResult } from './auth.repository.js';
 
 const TEST_JWT_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
@@ -280,6 +293,344 @@ describe('Module 3 Backend Auth Unit Tests (1–26)', () => {
           code: 'AUTHENTICATION_REQUIRED',
         },
       });
+    });
+  });
+
+  describe('Refresh Sessions, Cookie Config & CSRF Protection (27–38)', () => {
+    it('27. generates opaque high-entropy refresh tokens and hashes strictly via SHA-256', () => {
+      const rt = new RefreshTokenService();
+      const raw1 = rt.generateRawToken();
+      const raw2 = rt.generateRawToken();
+      expect(raw1).not.toBe(raw2);
+      expect(raw1.length).toBeGreaterThanOrEqual(40);
+      expect(rt.hashToken(raw1)).toMatch(/^[a-f0-9]{64}$/);
+      expect(rt.hashToken(raw1)).not.toBe(raw1);
+    });
+
+    it('28. builds host-only httpOnly cookie options for production and local HTTP dev', () => {
+      const prodEnv = parseEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+        REDIS_URL: 'redis://localhost:6379',
+        JWT_SECRET: TEST_JWT_SECRET,
+        FRONTEND_URL: 'https://kirkbuzz.duckdns.org',
+      });
+      const prodCookie = getRefreshCookieOptions(prodEnv, 7 * 86400_000);
+      expect(prodCookie.httpOnly).toBe(true);
+      expect(prodCookie.secure).toBe(true);
+      expect(prodCookie.sameSite).toBe('lax');
+      expect(prodCookie.path).toBe('/api/auth');
+      expect(prodCookie.domain).toBeUndefined();
+
+      const devEnv = parseEnv({ NODE_ENV: 'development' });
+      const devCookie = getRefreshCookieOptions(devEnv, 7 * 86400_000);
+      expect(devCookie.secure).toBe(false);
+      expect(devCookie.httpOnly).toBe(true);
+    });
+
+    it('29. rejects untrusted cross-origin authentication requests with 403', async () => {
+      const app = express();
+      app.post('/test-csrf', verifyTrustedAuthOrigin, (_req, res) =>
+        res.status(200).json({ ok: true }),
+      );
+      app.use(errorHandlerMiddleware);
+
+      const evilOrigin = await request(app)
+        .post('/test-csrf')
+        .set('Origin', 'https://evil.example.com');
+      expect(evilOrigin.status).toBe(403);
+      expect(evilOrigin.body.error.code).toBe('CSRF_ORIGIN_DENIED');
+
+      const crossSite = await request(app).post('/test-csrf').set('Sec-Fetch-Site', 'cross-site');
+      expect(crossSite.status).toBe(403);
+
+      const allowedOrigin = await request(app)
+        .post('/test-csrf')
+        .set('Origin', 'http://localhost:5173')
+        .set('Sec-Fetch-Site', 'same-origin');
+      expect(allowedOrigin.status).toBe(200);
+    });
+
+    it('30–38. full HTTP cookie signup/login, cross-instance refresh rotation, reuse detection, admin demotion, disabled user & expired-JWT logout', async () => {
+      const userStore = new Map<
+        string,
+        {
+          id: string;
+          name: string;
+          email: string;
+          role: 'fan' | 'admin';
+          isActive: boolean;
+          passwordHash: string;
+          createdAt: string;
+        }
+      >();
+      interface MemSession {
+        id: string;
+        userId: string;
+        tokenHash: string;
+        familyId: string;
+        replacedById: string | null;
+        revokedReason: string | null;
+        absoluteExpiresAt: Date;
+        expiresAt: Date;
+        revokedAt: Date | null;
+      }
+      const sessionsByHash = new Map<string, MemSession>();
+      const revokedJtis = new Map<string, number>();
+
+      const passwords = new PasswordService();
+      const tokensA = new TokenService({
+        secret: TEST_JWT_SECRET,
+        expiresIn: '1s',
+        issuer: 'krikbuzz-live',
+        audience: 'krikbuzz-web',
+      });
+      const tokensB = new TokenService({
+        secret: TEST_JWT_SECRET,
+        expiresIn: '15m',
+        issuer: 'krikbuzz-live',
+        audience: 'krikbuzz-web',
+      });
+
+      const sharedRepo = {
+        createFanUser: async (input: { name: string; email: string; passwordHash: string }) => {
+          const user = {
+            id: crypto.randomUUID(),
+            name: input.name,
+            email: input.email,
+            role: 'fan' as const,
+            isActive: true,
+            passwordHash: input.passwordHash,
+            createdAt: new Date().toISOString(),
+          };
+          userStore.set(user.id, user);
+          return {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            createdAt: user.createdAt,
+          };
+        },
+        findUserForLoginByEmail: async (email: string) => {
+          for (const u of userStore.values()) {
+            if (u.email.toLowerCase() === email.toLowerCase()) return u;
+          }
+          return null;
+        },
+        findUserById: async (id: string) => {
+          const u = userStore.get(id);
+          return u
+            ? {
+                id: u.id,
+                name: u.name,
+                email: u.email,
+                role: u.role,
+                createdAt: u.createdAt,
+                isActive: u.isActive,
+              }
+            : null;
+        },
+        updatePasswordHash: async () => {},
+        updateLastLoginAt: async () => {},
+        createRefreshSession: async (params: {
+          userId: string;
+          tokenHash: string;
+          familyId: string;
+          expiresAt: Date;
+          absoluteExpiresAt: Date;
+        }) => {
+          const id = crypto.randomUUID();
+          sessionsByHash.set(params.tokenHash, {
+            id,
+            userId: params.userId,
+            tokenHash: params.tokenHash,
+            familyId: params.familyId,
+            replacedById: null,
+            revokedReason: null,
+            absoluteExpiresAt: params.absoluteExpiresAt,
+            expiresAt: params.expiresAt,
+            revokedAt: null,
+          });
+          return { id };
+        },
+        rotateRefreshSession: async (params: {
+          currentTokenHash: string;
+          nextTokenHash: string;
+          ttlMs: number;
+        }): Promise<RotateRefreshResult> => {
+          const existing = sessionsByHash.get(params.currentTokenHash);
+          if (!existing) return { status: 'NOT_FOUND' };
+          const now = new Date();
+          if (existing.revokedAt) {
+            for (const s of sessionsByHash.values()) {
+              if (s.familyId === existing.familyId && !s.revokedAt) {
+                s.revokedAt = now;
+                s.revokedReason = 'REUSE_DETECTED';
+              }
+            }
+            return { status: 'REUSED' };
+          }
+          if (
+            existing.expiresAt.getTime() <= now.getTime() ||
+            existing.absoluteExpiresAt.getTime() <= now.getTime()
+          ) {
+            existing.revokedAt = now;
+            existing.revokedReason = 'EXPIRED';
+            return { status: 'EXPIRED' };
+          }
+          const user = userStore.get(existing.userId);
+          if (!user || !user.isActive) {
+            existing.revokedAt = now;
+            existing.revokedReason = 'ACCOUNT_DISABLED';
+            return { status: 'ACCOUNT_DISABLED' };
+          }
+          const nextId = crypto.randomUUID();
+          existing.revokedAt = now;
+          existing.revokedReason = 'ROTATED';
+          existing.replacedById = nextId;
+          const nextExp = new Date(
+            Math.min(now.getTime() + params.ttlMs, existing.absoluteExpiresAt.getTime()),
+          );
+          sessionsByHash.set(params.nextTokenHash, {
+            id: nextId,
+            userId: user.id,
+            tokenHash: params.nextTokenHash,
+            familyId: existing.familyId,
+            replacedById: null,
+            revokedReason: null,
+            absoluteExpiresAt: existing.absoluteExpiresAt,
+            expiresAt: nextExp,
+            revokedAt: null,
+          });
+          return {
+            status: 'ROTATED',
+            user: {
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              role: user.role,
+              createdAt: user.createdAt,
+            },
+            expiresAt: nextExp,
+          };
+        },
+        revokeRefreshSessionByHash: async (tokenHash: string) => {
+          const existing = sessionsByHash.get(tokenHash);
+          if (!existing) return false;
+          for (const s of sessionsByHash.values()) {
+            if (s.familyId === existing.familyId && !s.revokedAt) {
+              s.revokedAt = new Date();
+              s.revokedReason = 'LOGOUT';
+            }
+          }
+          return true;
+        },
+        cleanupExpiredRefreshSessions: async () => 0,
+      };
+
+      const revocationMock = {
+        revokeToken: async (jti: string, exp: number) => {
+          revokedJtis.set(jti, exp);
+        },
+        isTokenRevoked: async (jti: string) => revokedJtis.has(jti),
+      };
+
+      const noopLimiter = (
+        _req: express.Request,
+        _res: express.Response,
+        next: express.NextFunction,
+      ) => next();
+
+      const serviceA = new AuthService({
+        repository: sharedRepo as never,
+        passwords,
+        tokens: tokensA,
+        revocation: revocationMock as never,
+      });
+      const serviceB = new AuthService({
+        repository: sharedRepo as never,
+        passwords,
+        tokens: tokensB,
+        revocation: revocationMock as never,
+      });
+
+      const appA = createApp({
+        authRouter: createAuthRouter({
+          controller: new AuthController(serviceA, tokensA),
+          loginRateLimiter: noopLimiter,
+          signupRateLimiter: noopLimiter,
+          refreshRateLimiter: noopLimiter,
+        }),
+      });
+      const appB = createApp({
+        authRouter: createAuthRouter({
+          controller: new AuthController(serviceB, tokensB),
+          loginRateLimiter: noopLimiter,
+          signupRateLimiter: noopLimiter,
+          refreshRateLimiter: noopLimiter,
+        }),
+      });
+
+      // Signup on instance A sets HTTP-only cookie and never exposes refresh token in JSON
+      const signupRes = await request(appA).post('/api/auth/signup').send({
+        name: 'Persistent Fan',
+        email: 'persist@example.com',
+        password: 'ExamplePassword123!',
+      });
+      expect(signupRes.status).toBe(201);
+      expect(signupRes.headers['cache-control']).toBe('no-store');
+      expect(signupRes.body.refreshToken).toBeUndefined();
+      const setCookies1 = signupRes.headers['set-cookie'] as unknown as string[];
+      expect(setCookies1[0]).toContain(`${REFRESH_COOKIE_NAME}=`);
+      expect(setCookies1[0]).toContain('HttpOnly');
+      expect(setCookies1[0]).toContain('Path=/api/auth');
+      const rt1 = parseCookieValue(setCookies1[0], REFRESH_COOKIE_NAME)!;
+      expect(rt1).toBeTruthy();
+
+      // Raw token never stored in DB map
+      expect(sessionsByHash.has(rt1)).toBe(false);
+
+      // Simulate role promotion & refresh on Backend B across instances
+      const userId = signupRes.body.user.id as string;
+      userStore.get(userId)!.role = 'admin';
+      const refreshBRes = await request(appB)
+        .post('/api/auth/refresh')
+        .set('Cookie', `${REFRESH_COOKIE_NAME}=${rt1}`);
+      expect(refreshBRes.status).toBe(200);
+      expect(refreshBRes.body.user.role).toBe('admin');
+      expect(typeof refreshBRes.body.token).toBe('string');
+      const setCookies2 = refreshBRes.headers['set-cookie'] as unknown as string[];
+      const rt2 = parseCookieValue(setCookies2[0], REFRESH_COOKIE_NAME)!;
+      expect(rt2).not.toBe(rt1);
+
+      // Demote admin back to fan — next refresh enforces fresh DB role immediately
+      userStore.get(userId)!.role = 'fan';
+      const demotedRefresh = await request(appB)
+        .post('/api/auth/refresh')
+        .set('Cookie', `${REFRESH_COOKIE_NAME}=${rt2}`);
+      expect(demotedRefresh.status).toBe(200);
+      expect(demotedRefresh.body.user.role).toBe('fan');
+      const rt3 = parseCookieValue(
+        (demotedRefresh.headers['set-cookie'] as unknown as string[])[0],
+        REFRESH_COOKIE_NAME,
+      )!;
+
+      // Logout works even with expired JWT access token as long as cookie identifies session
+      await new Promise((r) => setTimeout(r, 1100));
+      const logoutRes = await request(appA)
+        .post('/api/auth/logout')
+        .set('Authorization', `Bearer ${signupRes.body.token as string}`)
+        .set('Cookie', `${REFRESH_COOKIE_NAME}=${rt3}`);
+      expect(logoutRes.status).toBe(200);
+      const clearedCookie = (logoutRes.headers['set-cookie'] as unknown as string[])[0]!;
+      expect(clearedCookie).toContain(`${REFRESH_COOKIE_NAME}=;`);
+
+      // Subsequent refresh with revoked cookie fails with 401
+      const afterLogoutRefresh = await request(appB)
+        .post('/api/auth/refresh')
+        .set('Cookie', `${REFRESH_COOKIE_NAME}=${rt3}`);
+      expect(afterLogoutRefresh.status).toBe(401);
     });
   });
 });

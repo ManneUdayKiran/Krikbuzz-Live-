@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { logger } from '../../config/logger.js';
 import { AppError } from '../../utils/AppError.js';
+import { logAdminAuditAsync } from '../../utils/admin-telemetry.js';
 import {
   ballsReplayQuerySchema,
   matchHistoryQuerySchema,
@@ -231,6 +232,19 @@ export class MatchController {
         'Manual simulation requested',
       );
       const result = await this.service.simulateManualDelivery(matchId);
+      if (req.user?.id) {
+        logAdminAuditAsync({
+          adminId: req.user.id,
+          action: 'MANUAL_SIMULATE',
+          targetType: 'MATCH',
+          targetId: matchId,
+          metadata: {
+            seq: result.ball.seq,
+            score: result.score,
+            ...(req.requestId ? { requestId: req.requestId } : {}),
+          },
+        });
+      }
       res.status(200).json(result);
     } catch (error) {
       next(error);

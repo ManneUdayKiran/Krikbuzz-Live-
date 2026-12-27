@@ -14,6 +14,7 @@ export * from './commentary.types.js';
 export * from './ask.types.js';
 export * from './summary.types.js';
 export * from './push.types.js';
+export * from './admin.types.js';
 
 export type UserRole = (typeof USER_ROLES)[number];
 export type PredictionBucket = (typeof PREDICTION_BUCKETS)[number];

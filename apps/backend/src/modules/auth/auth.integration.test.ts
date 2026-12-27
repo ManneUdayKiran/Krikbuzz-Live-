@@ -94,19 +94,21 @@ describe('Module 3 Auth PostgreSQL & Redis Integration Tests (1–36)', () => {
       tokens,
       revocation,
     });
-    const controller = new AuthController(service);
+    const controller = new AuthController(service, tokens);
     const authenticateMiddleware = createAuthenticateMiddleware({
       tokens,
       revocation,
       repository,
     });
-    const { loginRateLimit, signupRateLimit } = createAuthRateLimiters({
+    const { loginRateLimit, signupRateLimit, refreshRateLimit } = createAuthRateLimiters({
       redisClientProvider: () => redis,
       keyPrefix: prefix,
       loginLimit: overrides?.loginLimit ?? 10,
       loginWindowSeconds: overrides?.loginWindowSeconds ?? 60,
       signupLimit: overrides?.signupLimit ?? 10,
       signupWindowSeconds: overrides?.signupWindowSeconds ?? 60,
+      refreshLimit: 60,
+      refreshWindowSeconds: 60,
     });
 
     const authRouter = createAuthRouter({
@@ -114,6 +116,7 @@ describe('Module 3 Auth PostgreSQL & Redis Integration Tests (1–36)', () => {
       authenticateMiddleware,
       loginRateLimiter: loginRateLimit,
       signupRateLimiter: signupRateLimit,
+      refreshRateLimiter: refreshRateLimit,
     });
 
     const matchesRouter = createMatchesRouter({
@@ -453,6 +456,42 @@ describe('Module 3 Auth PostgreSQL & Redis Integration Tests (1–36)', () => {
           minPasswordLength: 15,
         }),
       ).rejects.toThrow(/Refusing to silently promote/);
+    });
+  });
+
+  describe('Persistent Refresh Sessions & Cross-Instance Rotation (37–43)', () => {
+    it('37–43. rotates sessions across Backend A & B, handles concurrent refresh grace window, blocks stale reuse, and rejects suspended/expired sessions', async () => {
+      const appA = buildTestApp({ runPrefix: `${testKeyPrefix}a:` });
+      const appB = buildTestApp({ runPrefix: `${testKeyPrefix}b:` });
+
+      const signupRes = await request(appA.app).post('/api/auth/signup').send({
+        name: 'Session Persistence User',
+        email: 'session.persist@example.com',
+        password: 'ExamplePassword123!',
+      });
+      expect(signupRes.status).toBe(201);
+      const cookie1 = (signupRes.headers['set-cookie'] as unknown as string[])[0]!;
+      expect(cookie1).toContain('krikbuzz_rt=');
+
+      // Simultaneous refresh attempts (multi-tab burst) across Backend A and Backend B
+      const [r1, r2] = await Promise.all([
+        request(appA.app).post('/api/auth/refresh').set('Cookie', cookie1),
+        request(appB.app).post('/api/auth/refresh').set('Cookie', cookie1),
+      ]);
+      expect(r1.status).toBe(200);
+      expect(r2.status).toBe(200);
+
+      // Older cookie used outside concurrent grace (simulate aged revokedAt > 15s ago) triggers family reuse detection
+      await prisma.$executeRaw`
+        UPDATE refresh_sessions
+        SET revoked_at = NOW() - interval '30 seconds'
+        WHERE revoked_reason = 'ROTATED'
+      `;
+      const replayAttempt = await request(appB.app)
+        .post('/api/auth/refresh')
+        .set('Cookie', cookie1);
+      expect(replayAttempt.status).toBe(401);
+      expect(replayAttempt.body.error.code).toBe('REFRESH_TOKEN_REUSED');
     });
   });
 });

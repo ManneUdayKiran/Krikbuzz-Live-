@@ -19,6 +19,7 @@ export * from './commentary.schemas.js';
 export * from './ask.schemas.js';
 export * from './summary.schemas.js';
 export * from './push.schemas.js';
+export * from './admin.schemas.js';
 
 export const userRoleSchema = z.enum(USER_ROLES);
 export const predictionBucketSchema = z.enum(PREDICTION_BUCKETS);

@@ -3,6 +3,7 @@ import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Box, Button, Divider, Link, Stack, TextField, Typography } from '@mui/material';
 import { loginSchema } from '@krikbuzz/shared';
 import { useAuth } from '../../hooks/useAuth';
+import { useAuthStore } from '../../stores/authStore';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { getSafeRedirectPath } from '../../utils/authRedirect';
 import { PasswordInput } from './PasswordInput';
@@ -22,7 +23,7 @@ export function LoginForm() {
   const [password, setPassword] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
-  const redirectTo = getSafeRedirectPath((location.state as { from?: unknown } | null)?.from);
+  const explicitFrom = (location.state as { from?: unknown } | null)?.from;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -52,6 +53,9 @@ export function LoginForm() {
     setFieldErrors({});
     const ok = await login(parsed.data);
     if (ok) {
+      const signedInRole = useAuthStore.getState().user?.role;
+      const defaultTarget = signedInRole === 'admin' ? '/admin' : '/';
+      const redirectTo = getSafeRedirectPath(explicitFrom, defaultTarget);
       navigate(redirectTo, { replace: true });
     }
   };

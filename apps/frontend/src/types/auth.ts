@@ -9,7 +9,7 @@ export type {
 } from '@krikbuzz/shared';
 import type { PublicUser } from '@krikbuzz/shared';
 
-export type AuthStatus = 'initializing' | 'authenticated' | 'anonymous';
+export type AuthStatus = 'initializing' | 'authenticated' | 'anonymous' | 'error';
 
 export interface AuthState {
   user: PublicUser | null;
@@ -17,6 +17,7 @@ export interface AuthState {
   status: AuthStatus;
   isLoading: boolean;
   error: string | null;
+  initError: string | null;
   sessionNotice: string | null;
   sessionVersion: number;
 }

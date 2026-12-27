@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { AppRouter } from './routes/AppRouter';
+import { getAuthCallbacks, registerAuthCallbacks } from './services/authSessionBridge';
 import { useAuthStore } from './stores/authStore';
 import { krikbuzzTheme } from './theme/theme';
 
@@ -23,8 +24,32 @@ export function App() {
   );
 
   useEffect(() => {
+    const current = getAuthCallbacks();
+    registerAuthCallbacks({
+      ...current,
+      onClearUserCaches: () => {
+        queryClient.removeQueries({ queryKey: ['admin'] });
+        queryClient.removeQueries({ queryKey: ['predictions', 'me'] });
+        queryClient.removeQueries({ queryKey: ['push', 'status'] });
+      },
+    });
+  }, [queryClient]);
+
+  useEffect(() => {
     void initializeAuth();
   }, [initializeAuth]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      if (useAuthStore.getState().status === 'error') {
+        void useAuthStore.getState().retryInitialize();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
 
   return (
     <ErrorBoundary>

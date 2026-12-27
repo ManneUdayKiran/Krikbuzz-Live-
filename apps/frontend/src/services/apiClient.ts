@@ -19,6 +19,11 @@ export interface FriendlyApiError extends Error {
   retryAfterSeconds?: number;
 }
 
+interface RetryableRequestConfig extends InternalAxiosRequestConfig {
+  _authRetried?: boolean;
+  skipAuthRefresh?: boolean;
+}
+
 function isIntendedApiTarget(config: InternalAxiosRequestConfig): boolean {
   const url = config.url ?? '';
   if (!url) {
@@ -46,11 +51,16 @@ function isIntendedApiTarget(config: InternalAxiosRequestConfig): boolean {
   return false;
 }
 
-function isPublicAuthAttempt(url: string | undefined): boolean {
+function isAuthLifecycleEndpoint(url: string | undefined): boolean {
   if (!url) {
     return false;
   }
-  return url.includes('/auth/login') || url.includes('/auth/signup');
+  return (
+    url.includes('/auth/login') ||
+    url.includes('/auth/signup') ||
+    url.includes('/auth/refresh') ||
+    url.includes('/auth/logout')
+  );
 }
 
 function parseRetryAfter(headers: Record<string, unknown> | undefined): number | undefined {
@@ -112,28 +122,52 @@ export function ensureApiInterceptorsRegistered(): void {
   interceptorsRegistered = true;
 
   apiClient.interceptors.request.use((config) => {
-    if (isIntendedApiTarget(config)) {
+    const intended = isIntendedApiTarget(config);
+    config.withCredentials = intended;
+
+    if (intended) {
+      config.headers.set('X-Requested-With', 'XMLHttpRequest');
       const token = getAuthCallbacks().getAccessToken();
       if (token) {
         config.headers.set('Authorization', `Bearer ${token}`);
       } else {
         config.headers.delete('Authorization');
       }
+    } else {
+      config.headers.delete('Authorization');
     }
     return config;
   });
 
   apiClient.interceptors.response.use(
     (response) => response,
-    (error: AxiosError<ApiErrorBody>) => {
+    async (error: AxiosError<ApiErrorBody>) => {
       const status = error.response?.status;
-      const requestUrl = error.config?.url;
+      const originalConfig = error.config as RetryableRequestConfig | undefined;
+      const requestUrl = originalConfig?.url;
       const callbacks = getAuthCallbacks();
 
-      if (status === 401 && !isPublicAuthAttempt(requestUrl)) {
+      if (
+        status === 401 &&
+        originalConfig &&
+        isIntendedApiTarget(originalConfig) &&
+        !isAuthLifecycleEndpoint(requestUrl) &&
+        !originalConfig._authRetried &&
+        !originalConfig.skipAuthRefresh
+      ) {
         const hadToken = Boolean(callbacks.getAccessToken());
         if (hadToken) {
-          callbacks.onUnauthorized('Your session has expired. Please sign in again.');
+          originalConfig._authRetried = true;
+          try {
+            const refreshedToken = await callbacks.refreshAccessToken();
+            if (refreshedToken) {
+              originalConfig.headers.set('Authorization', `Bearer ${refreshedToken}`);
+              return await apiClient.request(originalConfig);
+            }
+            callbacks.onUnauthorized('Your session has expired. Please sign in again.');
+          } catch {
+            // Transient network/server failure during silent refresh: surface original error without wiping session notice
+          }
         }
       } else if (status === 403) {
         callbacks.onForbidden(

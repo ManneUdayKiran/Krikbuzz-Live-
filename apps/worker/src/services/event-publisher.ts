@@ -90,6 +90,16 @@ export function mapOutboxRowToRealtimeEvent(row: ClaimedOutboxEvent): RealtimeMa
         timestamp,
       });
     }
+    case 'CHAT_MESSAGE_HIDDEN': {
+      return parseRealtimeMatchEvent({
+        type: 'chat_hidden',
+        matchId: row.matchId,
+        messageId:
+          typeof payload['messageId'] === 'string' ? payload['messageId'] : row.aggregateId,
+        hiddenAt: typeof payload['hiddenAt'] === 'string' ? payload['hiddenAt'] : timestamp,
+        timestamp,
+      });
+    }
     case 'COMMENTARY_GENERATED': {
       return parseRealtimeMatchEvent({
         ...payload,

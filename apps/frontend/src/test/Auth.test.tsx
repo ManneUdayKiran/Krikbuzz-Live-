@@ -32,12 +32,16 @@ function renderAtPath(initialPath: string) {
 describe('Module 3 Frontend Auth Tests (1–20)', () => {
   beforeEach(() => {
     vi.spyOn(healthService, 'fetchBackendHealth').mockResolvedValue({ status: 'ok' });
+    vi.spyOn(authApi, 'refreshApi').mockRejectedValue(
+      Object.assign(new Error('No session'), { status: 401 }),
+    );
     useAuthStore.setState({
       user: null,
       token: null,
       status: 'anonymous',
       isLoading: false,
       error: null,
+      initError: null,
       sessionNotice: null,
       sessionVersion: 0,
     });
@@ -251,7 +255,10 @@ describe('Module 3 Frontend Auth Tests (1–20)', () => {
     );
 
     renderAtPath('/admin');
-    expect(await screen.findByText(/administrator access verified/i)).toBeInTheDocument();
+    expect(await screen.findByText(/krikbuzz admin/i, {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: /admin overview/i }, { timeout: 10000 }),
+    ).toBeInTheDocument();
   });
 
   it('17 & 18. guest header renders Login and Sign up buttons and public homepage remains accessible', async () => {

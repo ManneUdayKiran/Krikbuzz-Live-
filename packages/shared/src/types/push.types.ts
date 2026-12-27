@@ -97,3 +97,13 @@ export interface WicketPushNotificationPayload {
   };
   expiresAt: string;
 }
+
+export interface PushAdminMetricsResponse {
+  totalSubscriptions: number;
+  activeSubscriptions: number;
+  expiredSubscriptions: number;
+  sentDeliveries: number;
+  failedDeliveries: number;
+  configured: boolean;
+  enabled: boolean;
+}

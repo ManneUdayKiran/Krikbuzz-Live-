@@ -22,7 +22,10 @@ export const PREDICTION_OUTBOX_EVENT_TYPES: readonly OutboxEventType[] = [
   'PREDICTION_VOID_REQUESTED',
 ] as const;
 
-export const CHAT_OUTBOX_EVENT_TYPES: readonly OutboxEventType[] = ['CHAT_APPROVED'] as const;
+export const CHAT_OUTBOX_EVENT_TYPES: readonly OutboxEventType[] = [
+  'CHAT_APPROVED',
+  'CHAT_MESSAGE_HIDDEN',
+] as const;
 
 export const COMMENTARY_REQUESTED_EVENT_TYPES: readonly OutboxEventType[] = [
   'COMMENTARY_REQUESTED',

@@ -134,6 +134,8 @@ function acquireMatchConnection(matchId: string): SharedMatchConnectionEntry {
             replyTo: event.message.replyTo,
             createdAt: event.message.createdAt,
           });
+        } else if (event.type === 'chat_hidden') {
+          useChatStore.getState().hideWebSocketChat(event.matchId, event.messageId);
         } else if (event.type === 'presence') {
           useChatStore
             .getState()

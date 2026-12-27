@@ -1,3 +1,5 @@
+import os from 'node:os';
+import { Redis } from 'ioredis';
 import { GroundedCommentaryGenerator, GroundedSummaryGenerator } from '@krikbuzz/ai';
 import { disconnectDatabase } from '@krikbuzz/database';
 import { workerEnv, workerLogger } from './config/env.js';
@@ -103,6 +105,75 @@ const summaryCapacity = new ProviderCapacityService({
 });
 
 let summaryQueue: SummaryQueueManager | null = null;
+let workerHeartbeatRedis: Redis | null = null;
+let workerHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+function startWorkerHeartbeat(): void {
+  if (!workerEnv.REDIS_URL || workerHeartbeatTimer) {
+    return;
+  }
+  const client = new Redis(workerEnv.REDIS_URL, {
+    lazyConnect: false,
+    connectTimeout: 2000,
+    commandTimeout: 2000,
+    maxRetriesPerRequest: 2,
+    enableOfflineQueue: false,
+    retryStrategy: (times: number) => Math.min(times * 500, 3000),
+  });
+  client.on('error', () => {
+    // Heartbeat failures are non-fatal
+  });
+  workerHeartbeatRedis = client;
+
+  const publish = async () => {
+    if (client.status !== 'ready') {
+      return;
+    }
+    try {
+      await client.set(
+        'krikbuzz:admin:service:worker',
+        JSON.stringify({
+          service: 'worker',
+          instanceId: dispatcher.workerId,
+          hostname: os.hostname(),
+          pid: process.pid,
+          uptimeSeconds: Math.round(process.uptime()),
+          updatedAt: new Date().toISOString(),
+          status: 'HEALTHY',
+        }),
+        'EX',
+        20,
+      );
+    } catch {
+      // Ignore transient Redis heartbeat write failures
+    }
+  };
+
+  void publish();
+  workerHeartbeatTimer = setInterval(() => {
+    void publish();
+  }, 5000);
+  workerHeartbeatTimer.unref();
+}
+
+async function stopWorkerHeartbeat(): Promise<void> {
+  if (workerHeartbeatTimer) {
+    clearInterval(workerHeartbeatTimer);
+    workerHeartbeatTimer = null;
+  }
+  if (workerHeartbeatRedis) {
+    const client = workerHeartbeatRedis;
+    workerHeartbeatRedis = null;
+    try {
+      if (client.status === 'ready') {
+        await client.del('krikbuzz:admin:service:worker');
+      }
+      await client.quit();
+    } catch {
+      client.disconnect();
+    }
+  }
+}
 let summaryOutboxProcessor: SummaryOutboxProcessor | null = null;
 let summaryWorkerRunner: SummaryWorkerRunner | null = null;
 let summaryRecoveryService: SummaryRecoveryService | null = null;
@@ -327,6 +398,7 @@ async function shutdown(signal: string): Promise<void> {
       wicketOutboxProcessor?.stop(),
       pushWorkerRunner?.stop(),
       pushQueue?.close(),
+      stopWorkerHeartbeat(),
     ]);
     await Promise.allSettled([publisher.disconnect(), disconnectDatabase()]);
     clearTimeout(forceTimer);
@@ -351,6 +423,7 @@ predictionProcessor.start();
 chatOutboxProcessor.start();
 commentaryGeneratedProcessor.start();
 summaryGeneratedProcessor.start();
+startWorkerHeartbeat();
 void initCommentaryPipeline().catch((err: unknown) => {
   workerLogger.error({ err }, 'Failed to initialize BullMQ commentary pipeline');
 });

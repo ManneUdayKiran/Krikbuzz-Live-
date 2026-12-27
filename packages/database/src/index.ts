@@ -12,4 +12,5 @@ export * from './repositories/outbox.repository.js';
 export * from './repositories/ask.repository.js';
 export * from './repositories/summary.repository.js';
 export * from './repositories/push.repository.js';
+export * from './repositories/admin.repository.js';
 export * from './services/simulation.service.js';

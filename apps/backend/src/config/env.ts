@@ -36,7 +36,17 @@ const jwtExpiresInSchema = z
     /^(\d+)(s|m|h|d)?$/i,
     'JWT_EXPIRES_IN must be a positive duration like 3600, 15m, 1h, or 7d',
   )
-  .default('1h');
+  .default('15m');
+
+const optionalBooleanString = z.preprocess((value) => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === '') return undefined;
+    if (trimmed === 'true' || trimmed === '1') return true;
+    if (trimmed === 'false' || trimmed === '0') return false;
+  }
+  return value;
+}, z.boolean().optional());
 
 const envSchema = z
   .object({
@@ -93,11 +103,17 @@ const envSchema = z
     JWT_EXPIRES_IN: jwtExpiresInSchema,
     JWT_ISSUER: z.string().min(1).default('krikbuzz-live'),
     JWT_AUDIENCE: z.string().min(1).default('krikbuzz-web'),
+    REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+    COOKIE_SECURE: optionalBooleanString,
+    COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+    TRUSTED_ORIGINS: optionalNonEmptyString,
 
     AUTH_LOGIN_RATE_LIMIT: z.coerce.number().int().min(1).default(10),
     AUTH_LOGIN_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
     AUTH_SIGNUP_RATE_LIMIT: z.coerce.number().int().min(1).default(10),
     AUTH_SIGNUP_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+    AUTH_REFRESH_RATE_LIMIT: z.coerce.number().int().min(1).default(60),
+    AUTH_REFRESH_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
     AUTH_PASSWORD_MIN_LENGTH: z.coerce
       .number()
       .int()
@@ -255,6 +271,17 @@ const envSchema = z
         path: ['JWT_SECRET'],
         message: 'JWT_SECRET must be at least 32 bytes',
       });
+    }
+
+    if (data.COOKIE_SAME_SITE === 'none') {
+      const effectiveSecure = data.COOKIE_SECURE ?? data.NODE_ENV === 'production';
+      if (!effectiveSecure) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['COOKIE_SAME_SITE'],
+          message: 'COOKIE_SAME_SITE=none requires COOKIE_SECURE=true',
+        });
+      }
     }
 
     if (data.NODE_ENV === 'production') {

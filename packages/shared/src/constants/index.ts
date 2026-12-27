@@ -208,6 +208,7 @@ export const WEBSOCKET_EVENT_TYPES = [
   'ball',
   'commentary',
   'chat',
+  'chat_hidden',
   'leaderboard',
   'prediction_result',
   'innings_end',

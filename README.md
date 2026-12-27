@@ -1,222 +1,144 @@
 # Krikbuzz Live
 
-Krikbuzz Live is a production-oriented, mobile-first real-time cricket match centre with AI-powered commentary, over-based predictions, live leaderboards, moderated fan chat, and grounded match Q&A.
+Krikbuzz Live is a production-oriented, mobile-first real-time cricket match centre featuring a continuous T20 simulator, native WebSocket broadcasting with sequence replay across horizontally scaled backends, over-based fan predictions, moderated live chat, grounded Groq AI features, and an operations admin dashboard.
 
-## Planned Features
+---
 
-- Live cricket scoreboard with ball-by-ball simulation (delivery every 2 seconds)
-- Native WebSocket (`ws`) broadcasting with reconnection and missed-ball recovery (`since=<seq>`)
-- User authentication (JWT + Argon2) with `fan` and `admin` roles
-- Over-based run predictions (`0-5`, `6-10`, `11+`) and live leaderboard
-- Rate-limited real-time fan chat with AI-powered content moderation
-- AI-generated ball commentary, grounded match Q&A, and innings summaries via Groq
-- Redis pub/sub horizontal scaling and BullMQ background processing
-- Offline PWA support, Web Push wicket notifications, and voice-based Q&A
+## Feature Status
 
-## Technology Stack
+| Area                                           | Status      | Notes                                                                                                                                                                  |
+| ---------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Live Scoreboard & T20 Simulator (`demo`)       | Implemented | Continuous 2s deliveries, legal/wide/no-ball/bye/leg-bye/free-hit rules, automatic innings & cycle rollovers                                                           |
+| Native WebSocket & Reconnection Replay         | Implemented | `/ws?matchId=demo&since=<seq>` with ascending catch-up replay and 50+ concurrent client fan-out `<1s`                                                                  |
+| Horizontal Scaling (`backend-a` + `backend-b`) | Implemented | NGINX `least_conn` proxy, Redis Pub/Sub event bus, PostgreSQL transactional outbox, graceful failover                                                                  |
+| Authentication, RBAC & Persistent Sessions     | Implemented | Argon2id passwords, `15m` in-memory JWTs, rotating 7-day HTTP-only `krikbuzz_rt` cookies (`refresh_sessions`), CSRF Origin checks, cross-tab `BroadcastChannel` logout |
+| Over Predictions & Live Leaderboard            | Implemented | `0-5`, `6-10`, `11+` prediction locking on over start, idempotent `10`/`3`/`0` scoring & incomplete-over voiding                                                       |
+| Real-Time Fan Chat & AI Moderation             | Implemented | Redis sliding-window `5/10s` rate limiting (`429`), local + Groq moderation (`422`), admin soft-hide + real-time WS removal                                            |
+| Grounded AI Ball Commentary                    | Implemented | Asynchronous BullMQ `krikbuzz-commentary` worker with factual validation & deterministic template fallback                                                             |
+| Grounded "Ask the Match" & Voice Assistant     | Implemented | 75 allowlisted intents computed strictly from PostgreSQL `REPEATABLE READ` snapshots + SpeechRecognition/TTS                                                           |
+| AI Innings Summaries                           | Implemented | BullMQ `krikbuzz-innings-summary` producing exactly 3 verified factual highlights at innings end                                                                       |
+| Wicket Push Alerts & Offline PWA               | Implemented | VAPID Web Push alerts (`notification_deliveries`) + Workbox `injectManifest` offline scorecard (`IndexedDB`)                                                           |
+| Complete Admin Console (`/admin/*`)            | Implemented | Overview KPIs, Match & Manual Simulate, User Suspend/Reactivate, Chat Moderation, Predictions, Multi-Instance WS Metrics, AI Monitoring, Push & Audit Logs             |
 
-- **Frontend:** React, Vite, TypeScript, Material UI, Emotion, Zustand, TanStack React Query, React Router, Axios, Recharts, Framer Motion, Lucide React
-- **Backend:** Node.js, TypeScript, Express.js, Native WebSocket (`ws`), PostgreSQL, Prisma ORM, Redis (`ioredis`), BullMQ, Zod, JWT, Argon2, Pino, Helmet, CORS
-- **AI:** Groq SDK (`groq-sdk`) with configurable model environment variables
-- **Testing & Quality:** Vitest, Supertest, React Testing Library, Playwright, ESLint, Prettier
-- **Infrastructure:** npm workspaces, Docker Compose, PostgreSQL 16, Redis 7, GitHub Actions
+---
 
-## Current Implementation Status
+## Architecture & Trade-Offs
 
-**Module 4 — Cricket Simulation Engine, Live Score Management & Match REST APIs (Implemented)**
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full system diagram, PostgreSQL/Redis data model, and engineering trade-offs. Detailed specifications live in [docs/api-contract.md](./docs/api-contract.md), [docs/admin-dashboard.md](./docs/admin-dashboard.md), and [docs/implementation-progress.md](./docs/implementation-progress.md).
 
-Implemented across Modules 1–4:
+---
 
-- npm workspaces monorepo (`apps/frontend`, `apps/backend`, `apps/simulator`, `apps/worker`, `packages/shared`, `packages/cricket-engine`, `packages/database`)
-- Complete PostgreSQL + Prisma schema (14 models, 18 enums), composite foreign keys, `CHECK` constraints, partial/functional unique indexes, triggers, and Module 4 simulation state migration
-- Pure deterministic `@krikbuzz/cricket-engine` (weighted phase generation, legal/wide/no-ball/bye/leg-bye/free-hit rules, strike rotation, wicket handling, feasible T20 bowler selection, innings/match transitions, and batting/bowling/partnership statistics)
-- Transactional simulation service (`executeTransactionalDelivery`), continuous multi-instance-safe simulator scheduler (`npm run dev:simulator`), and Match REST APIs (`/api/matches`, `/api/matches/:id`, `/api/matches/:id/balls`, `/scorecard`, `/overs`, `/innings`, `/simulate`)
-- Complete Module 3 authentication & RBAC system and React frontend foundation
-
-See [docs/implementation-progress.md](./docs/implementation-progress.md), [docs/cricket-engine.md](./docs/cricket-engine.md), and [docs/simulation-testing.md](./docs/simulation-testing.md) for details.
-
-## Prerequisites
+## Prerequisites & Local Setup
 
 - **Node.js:** v22 LTS (`>=22.0.0`)
 - **npm:** v10+ (`>=10.0.0`)
-- **Docker Desktop / Docker Engine** with Docker Compose (for local PostgreSQL and Redis)
+- **Docker Desktop / Docker Engine** with Docker Compose (PostgreSQL 16 & Redis 7)
 
-## Setup Instructions
-
-### Windows 11 (PowerShell)
+### Quick Start (Windows PowerShell)
 
 ```powershell
-git clone <repository-url>
-cd case_study
 Copy-Item .env.example .env
+# Edit .env to set a 32+ byte JWT_SECRET (and optional GROQ_API_KEY / ADMIN_* vars)
 npm install
 npm run docker:up
+npm run db:deploy
+npm run db:seed
 npm run dev
 ```
 
-### Linux / macOS
-
-```bash
-git clone <repository-url>
-cd case_study
-cp .env.example .env
-npm install
-npm run docker:up
-npm run dev
-```
-
-## Environment Variable Setup
-
-Copy `.env.example` to `.env` at the repository root.
-
-- `DATABASE_URL` and `REDIS_URL` are preconfigured for the local `docker-compose.yml` stack.
-- `JWT_SECRET`, `GROQ_API_KEY`, and `VAPID_*` keys can remain blank during Module 1 local development.
-- Frontend public variables (`VITE_API_BASE_URL=/api`, `VITE_WS_PATH=/ws`) must never contain secrets.
-
-## Docker Setup
-
-Start PostgreSQL and Redis in the background:
-
-```bash
-npm run docker:up
-```
-
-View container logs:
-
-```bash
-npm run docker:logs
-```
-
-Stop containers without removing persistent database/Redis volumes:
-
-```bash
-npm run docker:down
-```
-
-## Development Commands
-
-| Command                 | Description                                                                           |
-| ----------------------- | ------------------------------------------------------------------------------------- |
-| `npm run dev`           | Build shared packages and start frontend, backend, simulator, and worker concurrently |
-| `npm run dev:frontend`  | Start only the Vite frontend (`http://localhost:5173`)                                |
-| `npm run dev:backend`   | Start only the Express backend (`http://localhost:5000`)                              |
-| `npm run dev:simulator` | Start only the simulator process                                                      |
-| `npm run dev:worker`    | Start only the background worker process                                              |
-
-## Testing & Quality Commands
-
-| Command                                | Description                                                                |
-| -------------------------------------- | -------------------------------------------------------------------------- |
-| `npm run test`                         | Build shared packages and execute Vitest unit/contract/component tests     |
-| `npm run test:ws`                      | Execute WebSocket protocol, replay-race, outbox, & resilience tests        |
-| `npm run test:ws:load`                 | Run live 50-client WebSocket load & latency test against running stack     |
-| `npm run test:ws:reconnect`            | Run live 50-client reconnect & sequence-recovery test                      |
-| `npm run test:ws:multi`                | Run 2-instance (`25+25` clients) WebSocket scaling & failover test         |
-| `npm run test:predictions`             | Execute prediction domain, contract, WS revision, & frontend UI tests      |
-| `npm run test:predictions:integration` | Execute PostgreSQL prediction locking, scoring, & voiding tests            |
-| `npm run test:predictions:concurrency` | Execute concurrent prediction lock & duplicate-race DB tests               |
-| `npm run test:predictions:load`        | Execute multi-user live prediction & leaderboard benchmark against stack   |
-| `npm run test:chat`                    | Execute Module 8 moderation unit, chat contract, & WS chat tests           |
-| `npm run test:moderation`              | Execute local & structured AI moderation provider unit tests               |
-| `npm run test:moderation:live`         | Evaluate curated multilingual dataset against live Groq (`GROQ_API_KEY`)   |
-| `npm run test:chat:integration`        | Execute PostgreSQL chat sequence, reply, & idempotency tests               |
-| `npm run test:chat:rate-limit`         | Execute Redis Lua sliding-window concurrency integration tests             |
-| `npm run test:chat:load`               | Execute 50-client live chat + ball latency load benchmark                  |
-| `npm run test:commentary`              | Execute Module 9 commentary groundedness, validator, worker, & WS tests    |
-| `npm run test:commentary:integration`  | Execute PostgreSQL commentary claim, fallback, & outbox DB tests           |
-| `npm run test:commentary:live`         | Evaluate Module 9 commentary generation against live Groq (`GROQ_API_KEY`) |
-| `npm run test:commentary:load`         | Execute 50-client live delivery + asynchronous commentary load benchmark   |
-| `npm run commentary:backfill`          | Bounded CLI backfill for `PENDING`/`FALLBACK`/`FAILED` ball commentaries   |
-| `npm run test:ask`                     | Execute Module 10 Ask intent, entity, tools, guardrail, & REST API tests   |
-| `npm run test:ask:entities`            | Execute player, team, scope, & follow-up resolution unit tests             |
-| `npm run test:ask:tools`               | Execute deterministic statistical tool & cricket math tests                |
-| `npm run test:ask:grounding`           | Execute refusal, prompt-injection, & numerical guardrail unit tests        |
-| `npm run test:ask:integration`         | Execute PostgreSQL Ask snapshot isolation integration tests                |
-| `npm run test:ask:live`                | Evaluate grounded Ask Q&A accuracy against live Groq (`GROQ_API_KEY`)      |
-| `npm run test:ask:load`                | Execute concurrent Ask + live WS ball delivery load benchmark              |
-| `npm run test:simulation`              | Execute accelerated 120-cycle T20 cricket simulation tests                 |
-| `npm run test:auth`                    | Execute backend authentication unit tests                                  |
-| `npm run test:auth:integration`        | Execute backend auth PostgreSQL + Redis integration tests                  |
-| `npm run test:db`                      | Execute PostgreSQL integration tests (requires `TEST_DATABASE_URL`)        |
-| `npm run test:watch`                   | Run Vitest in watch mode                                                   |
-| `npm run db:validate`                  | Validate the Prisma schema                                                 |
-| `npm run db:format`                    | Format the Prisma schema                                                   |
-| `npm run db:generate`                  | Generate Prisma Client                                                     |
-| `npm run db:migrate`                   | Create/apply development Prisma migrations                                 |
-| `npm run db:deploy`                    | Apply committed migrations (CI / test / production)                        |
-| `npm run db:status`                    | Check Prisma migration status                                              |
-| `npm run db:seed`                      | Run idempotent development database seed                                   |
-| `npm run db:seed:admin`                | Explicitly provision an administrator user from `ADMIN_*` env vars         |
-| `npm run db:studio`                    | Open Prisma Studio                                                         |
-| `npm run typecheck`                    | Typecheck all workspaces with strict TypeScript                            |
-| `npm run lint`                         | Run ESLint across the repository                                           |
-| `npm run lint:fix`                     | Auto-fix ESLint issues                                                     |
-| `npm run format`                       | Format files with Prettier                                                 |
-| `npm run format:check`                 | Verify Prettier formatting                                                 |
-
-## Production Build Commands
-
-```bash
-npm run build
-```
-
-Builds `@krikbuzz/shared`, `@krikbuzz/database`, `@krikbuzz/backend`, `@krikbuzz/simulator`, `@krikbuzz/worker`, and `@krikbuzz/frontend` in dependency order.
-
-## Current API Endpoints
-
-- `GET /api/health` — Returns HTTP `200` with `{"status":"ok"}`
-- `GET /api/ready` — Returns HTTP `200` when PostgreSQL and Redis are reachable, or HTTP `503` otherwise
-- `GET /api/matches` / `GET /api/matches/:id` / `GET /api/matches/:id/balls?since=<seq>` — Match snapshots & sequence-based replay
-- `POST /api/matches/:id/predictions` & `GET /api/matches/:id/leaderboard` — Over-based prediction submission, personal history/stats, and live cycle/all-time leaderboard
-- `POST /api/matches/:id/chat` & `GET /api/matches/:id/chat` — AI-moderated live fan chat with Redis sliding-window rate limiting and keyset history/recovery
-- `WebSocket /ws?matchId=<id>&since=<seq>` — Native WebSocket live delivery stream & historical replay
-- `GET /api/matches/:id/commentary?fromSeq=<n>&toSeq=<m>` — Sequence-ranged asynchronous AI/fallback commentary recovery
-- `POST /api/matches/:id/ask` — Grounded Ask the Match AI natural-language cricket Q&A (`?includeEvidence=true` optional)
-- `GET /api/admin/ai/commentary/metrics`, `GET /api/admin/ai/ask/metrics`, `GET /api/admin/ai/summary/metrics`, & `GET /api/admin/push/metrics` — Admin-only AI commentary, Ask Q&A, Innings Summary, and Web Push metrics
-- `GET /api/matches/:id/summary` & `GET /api/matches/:id/summaries` — Completed innings AI/fallback recaps with strictly three verified highlights
-- `GET /api/notifications/public-key`, `POST /api/notifications/subscribe`, `GET /api/notifications/status`, `DELETE /api/notifications/subscriptions/:id`, & `POST /api/notifications/test` — VAPID Web Push wicket alert subscriptions
-- `GET /api/admin/realtime/metrics` — Admin-only realtime WebSocket & coordinator observability metrics (`X-Instance-Id` included across backend responses)
-
-See [docs/api-contract.md](./docs/api-contract.md), [docs/websocket-architecture.md](./docs/websocket-architecture.md), [docs/realtime-performance.md](./docs/realtime-performance.md), [docs/horizontal-scaling.md](./docs/horizontal-scaling.md), [docs/scaling-performance.md](./docs/scaling-performance.md), [docs/innings-summary.md](./docs/innings-summary.md), [docs/push-notifications.md](./docs/push-notifications.md), [docs/pwa-offline.md](./docs/pwa-offline.md), [docs/voice-assistant.md](./voice-assistant.md), [docs/bonus-testing.md](./docs/bonus-testing.md), [docs/frontend-architecture.md](./docs/frontend-architecture.md), [docs/design-system.md](./docs/design-system.md), [docs/prediction-engine.md](./docs/prediction-engine.md), [docs/prediction-testing.md](./docs/prediction-testing.md), [docs/fan-chat.md](./docs/fan-chat.md), [docs/ai-moderation.md](./docs/ai-moderation.md), [docs/chat-testing.md](./docs/chat-testing.md), [docs/ai-commentary.md](./docs/ai-commentary.md), [docs/ai-commentary-evaluation.md](./docs/ai-commentary-evaluation.md), [docs/ask-the-match.md](./docs/ask-the-match.md), and [docs/ask-evaluation.md](./docs/ask-evaluation.md) for details.
-
-### Bonus Features Setup (Module 12)
+Or launch everything with two terminals on Windows:
 
 ```powershell
-# Generate VAPID keys cleanly into git-ignored .env.vapid.local (or pass --write-env):
-npm run push:generate-keys
-
-# Run automated bonus verification suites:
-npm run test:bonus
-npm run test:pwa:offline
-```
-
-### Scaled Multi-Instance Execution (Module 11)
-
-```powershell
-# Build & launch NGINX (:8080) + 2 Backend instances + Postgres + Redis + Simulator + Worker + Frontend:
-npm run scale:build
-npm run scale:up
-npm run scale:status
-
-# Verify horizontal WS fan-out & automated container failover:
-npm run test:scale:live
-npm run test:scale:failover
-```
-
-### Windows 11 Live Real-Time Startup (Two Commands)
-
-```powershell
-# Ensure Docker Desktop is running and .env has a 32+ byte JWT_SECRET (plus optional GROQ_API_KEY)
-
-# Terminal 1 — starts Postgres & Redis via Docker, applies migrations, seeds match, and runs backend + simulator + worker:
+# Terminal 1 — starts Docker Postgres & Redis, runs migrations/seed, starts backend + simulator + worker:
 npm run backend
 
-# Terminal 2 — starts React Vite frontend on http://localhost:5173:
+# Terminal 2 — starts React frontend on http://localhost:5173:
 npm run frontend
 ```
 
-## Troubleshooting
+### Environment Variables (`.env.example`)
 
-- **Backend shows `Backend unavailable` in the frontend:** Verify the backend is running on port `5000` (`npm run dev:backend`) and Vite proxy is serving `/api` on `http://localhost:5173`.
-- **`GET /api/ready` returns `503`:** Ensure Docker Desktop is running and execute `npm run docker:up`, then check `npm run docker:logs`.
-- **Workspace import errors after pulling changes:** Run `npm run build:packages` to regenerate `@krikbuzz/shared` and Prisma client artifacts.
+Copy [`.env.example`](./.env.example) to `.env` (never commit `.env` or secret keys):
+
+- **Database & Redis:** `DATABASE_URL`, `TEST_DATABASE_URL`, `REDIS_URL`, `DATABASE_POOL_LIMIT`
+- **Authentication & Persistent Cookies:**
+  - `JWT_SECRET` (required 32+ byte secret) & `JWT_EXPIRES_IN=15m`
+  - `REFRESH_TOKEN_TTL_DAYS=7`, `COOKIE_SECURE` (`true` in production HTTPS, `false` in local HTTP dev), `COOKIE_SAME_SITE=lax`
+  - `FRONTEND_URL` (e.g., `http://localhost:5173` locally or `https://kirkbuzz.duckdns.org` in production) & optional `TRUSTED_ORIGINS`
+  - `TRUST_PROXY` (`0` locally, `1` behind NGINX/Caddy)
+- **Admin Provisioning (never hardcoded):** `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` (used exclusively by `npm run db:seed:admin`)
+- **Groq AI:** `GROQ_API_KEY`, `GROQ_COMMENTARY_MODEL`, `GROQ_MODERATION_MODEL`, `GROQ_QA_MODEL`
+- **Web Push (optional):** `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (generate locally via `npm run push:generate-keys`)
+
+---
+
+## Test Logins & Provisioning
+
+No default credentials are hardcoded in the repository or database seed:
+
+- **Fan Account (`FAN` role):** Register any test user at `/signup` (or `POST /api/auth/signup`) using an 8+ character password in local/demo mode (`AUTH_PASSWORD_MIN_LENGTH=8`) or 15+ characters in strict mode (`AUTH_PASSWORD_MIN_LENGTH=15`).
+- **Administrator Account (`ADMIN` role):** Configure `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` inside your local `.env` and run:
+  ```bash
+  npm run db:seed:admin
+  ```
+  Then sign in at `/login` — administrators are routed to `/admin` automatically and stay signed in across refreshes.
+
+---
+
+## Required API Endpoints & WebSocket Contract
+
+- `GET /api/health` — Returns `200 {"status":"ok"}`
+- `GET /api/ready` — Returns `200` when PostgreSQL & Redis are reachable (`503` while draining or degraded)
+- `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/refresh`, `GET /api/auth/me`, `POST /api/auth/logout`
+- `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/balls?since=<seq>`, `GET /api/matches/:id/scorecard`, `GET /api/matches/:id/overs`, `GET /api/matches/:id/innings`, `POST /api/matches/:id/simulate` (Admin)
+- `POST /api/matches/:id/predictions` & `GET /api/matches/:id/leaderboard`
+- `POST /api/matches/:id/chat` & `GET /api/matches/:id/chat`
+- `GET /api/matches/:id/commentary` & `GET /api/matches/:id/summary` / `GET /api/matches/:id/summaries`
+- `POST /api/matches/:id/ask` (`{ "question": "..." }` -> `{ "answer": "..." }`)
+- `GET /api/notifications/public-key`, `POST /api/notifications/subscribe`, `GET /api/notifications/status`, `DELETE /api/notifications/subscriptions/:id`, `POST /api/notifications/test`
+- `GET /api/admin/*`, `PATCH /api/admin/users/:id/status`, `PATCH /api/admin/chat/messages/:id/hide`
+- `WebSocket /ws?matchId=demo&since=<seq>` — Standard native WebSocket streaming `{ "type": "ball", "seq": <int>, ... }`
+
+---
+
+## Scaled Production Deployment (`docker-compose.scaled.yml`)
+
+```bash
+# Runs Postgres, Redis, one-shot Prisma migration, backend-a, backend-b, simulator, worker, and NGINX (:8080):
+npm run scale:build
+npm run scale:up
+npm run scale:status
+```
+
+---
+
+## Testing & Verification Commands
+
+| Command                                                                               | Scope                                                                     |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `npm test`                                                                            | Build workspace packages & run Vitest (`backend-and-shared` + `frontend`) |
+| `npm run test:auth`                                                                   | Run backend authentication unit, cookie, CSRF & rotation tests            |
+| `npm run test:auth:integration`                                                       | Run PostgreSQL + Redis auth & refresh-session integration tests           |
+| `npm run test:db`                                                                     | Run PostgreSQL database invariant integration tests (`TEST_DATABASE_URL`) |
+| `npm run test:ws` / `test:predictions` / `test:chat` / `test:commentary` / `test:ask` | Run module-specific verification suites                                   |
+| `npx playwright test -c tests/e2e/playwright.auth.config.ts`                          | Browser E2E auth persistence check across reload & multi-tab              |
+| `npm run typecheck` / `npm run lint` / `npm run format:check` / `npm run build`       | Full strict TypeScript, ESLint, Prettier, and Vite/PWA builds             |
+
+---
+
+## AI Usage Log
+
+### Runtime AI Models in Krikbuzz Live
+
+| Feature                 | Default Groq Model        | Grounding & Fallback Design                                                                                                                                                                                                          |
+| ----------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ball-by-Ball Commentary | `llama-3.1-8b-instant`    | BullMQ async worker grounded strictly on committed `Ball` row attributes (`shotType`, runs, wicket, players); validated against hallucinated players/runs; falls back deterministically to factual templates                         |
+| Fan Chat Moderation     | `llama-3.1-8b-instant`    | Pre-checked with fast local abuse rules before Groq structured JSON moderation; blocked content returns `422 MESSAGE_BLOCKED` and provider outages fail closed (`503`)                                                               |
+| Ask the Match Q&A       | `llama-3.3-70b-versatile` | LLM performs structured classification into 75 allowlisted intents (`ALLOWLISTED_TOOL_REGISTRY`); statistics are calculated deterministically from PostgreSQL `REPEATABLE READ` snapshots and verified numerically before responding |
+| Innings Summary         | `llama-3.1-8b-instant`    | Produces strictly 3 verified numerical highlights upon innings completion using committed scorecard facts; template fallback guarantees completion                                                                                   |
+
+### AI-Assisted Engineering Workflow Log
+
+- Designed and implemented modularly across 13 structured milestones + authentication session persistence using AI coding assistance (Gemini/Antigravity agentic workflow):
+  - **Code & Schema Architecture:** Generated Prisma schemas, additive forward migrations (`20261227120000_module13_admin_dashboard`, `20261227130000_module14_refresh_sessions`), repositories, Express services/controllers, React MUI dashboard pages, and Vitest/Playwright test suites, with every module verified via strict `tsc --noEmit`, ESLint, Prettier, Vite production builds, and Supertest/Vitest/Playwright assertions.
+  - **Security & Secret Hygiene:** Zero production keys, `.env` values, or SSH `.pem` keys were committed to Git history; all LLM outputs in the application runtime are constrained behind Zod schemas, database transactions, and numerical verification guardrails.

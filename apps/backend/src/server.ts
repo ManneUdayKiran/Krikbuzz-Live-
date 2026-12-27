@@ -5,7 +5,9 @@ import { app } from './app.js';
 import { getEnv } from './config/env.js';
 import { logger } from './config/logger.js';
 import { setServerDraining } from './modules/health/health.routes.js';
+import { AdminInstanceMetricsPublisher } from './modules/admin/instance-metrics.publisher.js';
 import { disconnectRedis } from './services/redis.js';
+import { webSocketMetrics } from './websocket/websocket-metrics.js';
 import { createWebSocketRuntime } from './websocket/websocket.server.js';
 
 const env = getEnv();
@@ -14,9 +16,14 @@ const httpServer = http.createServer(app);
 const wsRuntime = createWebSocketRuntime({
   httpServer,
   instanceId: processGenerationId,
+  metrics: webSocketMetrics,
   config: { enablePresenceBroadcast: true },
   ...(env.REDIS_URL ? { redisUrl: env.REDIS_URL } : {}),
   logger,
+});
+const adminInstancePublisher = new AdminInstanceMetricsPublisher({
+  processGenerationId,
+  metrics: wsRuntime.metrics,
 });
 
 let isShuttingDown = false;
@@ -37,6 +44,7 @@ async function shutdown(signal: string): Promise<void> {
   forceExitTimer.unref();
 
   try {
+    await adminInstancePublisher.stop();
     await wsRuntime.shutdown();
 
     await new Promise<void>((resolve, reject) => {
@@ -69,6 +77,7 @@ process.on('SIGTERM', () => {
 
 async function startServer(): Promise<void> {
   await wsRuntime.start();
+  adminInstancePublisher.start();
   httpServer.listen(env.PORT, () => {
     logger.info(
       {

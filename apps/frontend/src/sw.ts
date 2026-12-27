@@ -6,7 +6,7 @@ import {
   precacheAndRoute,
 } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
-import { CacheFirst } from 'workbox-strategies';
+import { CacheFirst, NetworkOnly } from 'workbox-strategies';
 
 interface PrecacheEntryLike {
   url: string;
@@ -76,6 +76,12 @@ clientsClaim();
 const manifestEntries = self.__WB_MANIFEST;
 if (Array.isArray(manifestEntries)) {
   precacheAndRoute(manifestEntries);
+
+  // Auth and private API routes must never be cached by Service Worker
+  registerRoute(
+    ({ url }) => url.pathname.startsWith('/api/') || url.pathname === '/ws',
+    new NetworkOnly(),
+  );
 
   // Static image & font assets
   registerRoute(

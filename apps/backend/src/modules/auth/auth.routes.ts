@@ -1,6 +1,8 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { verifyTrustedAuthOrigin as defaultVerifyTrustedAuthOrigin } from '../../middleware/auth-csrf.js';
 import {
   loginRateLimit as defaultLoginRateLimit,
+  refreshRateLimit as defaultRefreshRateLimit,
   signupRateLimit as defaultSignupRateLimit,
 } from '../../middleware/auth-rate-limit.js';
 import { authenticate as defaultAuthenticate } from '../../middleware/authenticate.js';
@@ -15,6 +17,8 @@ export interface AuthRouterDeps {
   authenticateMiddleware?: AsyncMiddleware;
   loginRateLimiter?: AsyncMiddleware;
   signupRateLimiter?: AsyncMiddleware;
+  refreshRateLimiter?: AsyncMiddleware;
+  csrfOriginMiddleware?: AsyncMiddleware;
 }
 
 export function createAuthRouter(deps: AuthRouterDeps = {}): Router {
@@ -23,11 +27,26 @@ export function createAuthRouter(deps: AuthRouterDeps = {}): Router {
   const authMiddleware = deps.authenticateMiddleware ?? defaultAuthenticate;
   const loginLimiter = deps.loginRateLimiter ?? defaultLoginRateLimit;
   const signupLimiter = deps.signupRateLimiter ?? defaultSignupRateLimit;
+  const refreshLimiter = deps.refreshRateLimiter ?? defaultRefreshRateLimit;
+  const csrfOrigin = deps.csrfOriginMiddleware ?? defaultVerifyTrustedAuthOrigin;
 
-  router.post('/signup', signupLimiter, validateBody(getSignupRequestSchema), controller.signup);
-  router.post('/login', loginLimiter, validateBody(loginRequestSchema), controller.login);
+  router.post(
+    '/signup',
+    csrfOrigin,
+    signupLimiter,
+    validateBody(getSignupRequestSchema),
+    controller.signup,
+  );
+  router.post(
+    '/login',
+    csrfOrigin,
+    loginLimiter,
+    validateBody(loginRequestSchema),
+    controller.login,
+  );
+  router.post('/refresh', csrfOrigin, refreshLimiter, controller.refresh);
   router.get('/me', authMiddleware, controller.getCurrentUser);
-  router.post('/logout', authMiddleware, controller.logout);
+  router.post('/logout', csrfOrigin, controller.logout);
 
   return router;
 }

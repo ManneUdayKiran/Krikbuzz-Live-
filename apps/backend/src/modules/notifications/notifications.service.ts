@@ -301,7 +301,14 @@ export class NotificationsService {
   }
 
   public async getAdminMetrics() {
-    return getPushDatabaseStats();
+    const env = getEnv();
+    const { configured } = this.isConfigured();
+    const stats = await getPushDatabaseStats();
+    return {
+      ...stats,
+      configured,
+      enabled: env.PUSH_NOTIFICATIONS_ENABLED,
+    };
   }
 }
 

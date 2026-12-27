@@ -54,6 +54,7 @@ interface ChatStoreState {
     payload: { messages: ChatMessageDto[]; latestChatSeq: number },
   ) => void;
   receiveWebSocketChat: (matchId: string, message: ChatMessageDto) => void;
+  hideWebSocketChat: (matchId: string, messageId: string) => void;
   receiveConfirmedHttpMessage: (
     matchId: string,
     message: ChatMessageDto,
@@ -202,6 +203,25 @@ export const useChatStore = create<ChatStoreState>((set) => ({
             ...bucket,
             messages: merged,
             latestChatSeq: nextSeq,
+          },
+        },
+      };
+    });
+  },
+
+  hideWebSocketChat: (matchId, messageId) => {
+    set((state) => {
+      const bucket = state.matches[matchId];
+      if (!bucket) {
+        return state;
+      }
+      return {
+        matches: {
+          ...state.matches,
+          [matchId]: {
+            ...bucket,
+            messages: bucket.messages.filter((m) => m.id !== messageId),
+            bufferedLive: bucket.bufferedLive.filter((m) => m.id !== messageId),
           },
         },
       };
