@@ -20,8 +20,8 @@ COPY apps/backend ./apps/backend
 
 RUN npx prisma generate --schema=packages/database/prisma/schema.prisma \
  && npm run build -w @krikbuzz/shared \
- && npm run build -w @krikbuzz/ai \
  && npm run build -w @krikbuzz/cricket-engine \
+ && npm run build -w @krikbuzz/ai \
  && npm run build -w @krikbuzz/database \
  && npm run build -w @krikbuzz/backend
 
